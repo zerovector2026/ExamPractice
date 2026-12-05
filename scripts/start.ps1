@@ -8,6 +8,8 @@ if (-not (Test-Path $docker)) {
     if ($dockerCommand) { $docker = $dockerCommand.Source }
 }
 if (-not (Test-Path $docker)) { throw '未找到 Docker CLI。请安装并启动 Docker Desktop。' }
+$dockerBin = Split-Path -Parent $docker
+$env:PATH = "$dockerBin;$env:PATH"
 & $docker info --format '{{.ServerVersion}}' *> $null
 if ($LASTEXITCODE -ne 0) {
     Write-Host 'Docker Desktop 引擎尚未就绪，或当前 Windows 账户没有 docker-users 权限。' -ForegroundColor Yellow
