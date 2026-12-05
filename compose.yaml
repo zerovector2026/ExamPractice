@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    container_name: exampractice
+    restart: unless-stopped
+    environment:
+      ROOT_INITIAL_PASSWORD: ${ROOT_INITIAL_PASSWORD:?Run scripts/start.ps1 to create .env}
+      API_KEY_ENCRYPTION_KEY: ${API_KEY_ENCRYPTION_KEY:?Run scripts/start.ps1 to create .env}
+      DATA_DIR: /data
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data

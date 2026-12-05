@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f8">
+  <title>题序 · ExamPractice</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="toast" class="toast" role="status"></div>
+  <section id="login-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark large">題</div>
+      <p class="eyebrow">EXAMPRACTICE · YOUR PRIVATE STUDY SPACE</p>
+      <h1>把练习，变成进步。</h1>
+      <p class="muted auth-copy">登录你的题库，在每一次复习中看见进步。</p>
+      <form id="login-form" class="stack-form">
+        <label>用户名<input name="username" autocomplete="username" required placeholder="输入用户名"></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required placeholder="输入密码"></label>
+        <button class="button primary full" type="submit">登录 <span>→</span></button>
+      </form>
+      <p class="auth-foot">首次登录账号由 Docker 启动脚本生成，查看终端中的 root 密码。</p>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <a class="brand" href="#" data-nav="home"><span class="brand-mark">題</span><span><b>题序</b><small>EXAM PRACTICE</small></span></a>
+      <div class="side-label">工作区</div>
+      <button class="nav-item active" data-view="home"><span class="nav-icon">◫</span>总览</button>
+      <button class="nav-item" data-view="banks"><span class="nav-icon">▤</span>我的题库</button>
+      <button class="nav-item" data-view="practice"><span class="nav-icon">↗</span>开始刷题</button>
+      <div class="sidebar-bottom">
+        <div class="sidebar-note"><span class="status-dot"></span><span>数据保存在本机</span></div>
+        <button id="nav-admin" class="nav-item hidden" data-view="admin"><span class="nav-icon">⚙</span>管理设置</button>
+        <div class="profile-row"><div class="avatar" id="avatar">R</div><div class="profile-copy"><strong id="profile-name">root</strong><small id="profile-role">管理员</small></div><button class="icon-button" id="password-button" title="修改密码">⌑</button><button class="icon-button" id="logout-button" title="退出登录">↪</button></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button id="menu-toggle" class="icon-button menu-toggle" aria-label="打开菜单">☰</button>
+        <div class="breadcrumb"><span>我的空间</span><i>/</i><strong id="page-title">总览</strong></div>
+        <div class="top-actions"><span class="top-date" id="today-label"></span><button class="button primary compact" id="top-new-bank">＋ 新建题库</button></div>
+      </header>
+      <div id="view" class="view-content"></div>
+    </main>
+  </div>
+
+  <dialog id="bank-dialog" class="modal">
+    <form id="bank-form" class="modal-content">
+      <div class="modal-head"><div><p class="eyebrow">NEW COLLECTION</p><h2>创建题库</h2></div><button type="button" class="icon-button close-modal" aria-label="关闭">×</button></div>
+      <label>题库名称<input name="title" required maxlength="120" placeholder="例如：Java SE 练习"></label>
+      <label>简短说明 <span class="optional">选填</span><textarea name="description" rows="3" placeholder="考试、章节或复习目标"></textarea></label>
+      <div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button class="button primary" type="submit">创建题库 <span>→</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="question-dialog" class="modal wide-modal">
+    <form id="question-form" class="modal-content">
+      <div class="modal-head"><div><p class="eyebrow">QUESTION EDITOR</p><h2 id="question-dialog-title">添加题目</h2></div><button type="button" class="icon-button close-modal" aria-label="关闭">×</button></div>
+      <input type="hidden" name="question_id"><input type="hidden" name="bank_id"><input type="hidden" name="source" value="manual">
+      <div class="form-grid"><label>题型<select name="kind"><option value="single">单选题</option><option value="multiple">多选题</option><option value="fill">填空题</option><option value="short">简答题</option></select></label><label>来源<input name="source_label" disabled value="手动录入"></label></div>
+      <label>题目与题干<textarea name="stem" rows="7" required placeholder="支持多行文字和代码"></textarea></label>
+      <p class="field-hint">选择题选项每行一条，格式为 <code>A|选项内容</code>。填空与简答题可留空。</p>
+      <label>选项<textarea name="options" rows="5" placeholder="A|第一项\nB|第二项\nC|第三项"></textarea></label>
+      <label>正确答案 <span class="field-hint inline-hint">选择题填写选项标记；多选可用逗号分隔，填空题每行一个空的答案。</span><textarea name="answers" rows="2" required placeholder="A"></textarea></label>
+      <label>答案解析 <span class="optional">选填</span><textarea name="explanation" rows="4" placeholder="思路、关键知识点或代码执行过程"></textarea></label>
+      <div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button class="button primary" type="submit">保存题目 <span>→</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="practice-select-dialog" class="modal">
+    <form id="practice-select-form" class="modal-content">
+      <div class="modal-head"><div><p class="eyebrow">PRACTICE SESSION</p><h2>选择练习范围</h2></div><button type="button" class="icon-button close-modal" aria-label="关闭">×</button></div>
+      <div id="practice-bank-choices" class="check-list"></div>
+      <label>出题顺序<select name="mode"><option value="random">错题优先 · 加权随机</option><option value="sequential">按题目顺序</option></select></label>
+      <div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button class="button primary" type="submit">进入练习 <span>→</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="password-dialog" class="modal"><form id="password-form" class="modal-content"><div class="modal-head"><div><p class="eyebrow">ACCOUNT SECURITY</p><h2>修改登录密码</h2></div><button type="button" class="icon-button close-modal" aria-label="关闭">×</button></div><label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label><label>新密码<input name="new_password" type="password" minlength="10" autocomplete="new-password" required placeholder="至少 10 个字符"></label><div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button class="button primary" type="submit">更新密码</button></div></form></dialog>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

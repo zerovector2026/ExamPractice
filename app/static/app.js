@@ -1,0 +1,359 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null,
+  session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
+
+function escapeHtml(value = "") {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function toast(message) {
+  const el = $("#toast"); el.textContent = message; el.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 3000);
+}
+async function api(url, options = {}) {
+  const init = { credentials: "same-origin", ...options, headers: { ...(options.headers || {}) } };
+  if (init.body && !(init.body instanceof FormData)) init.headers["Content-Type"] = "application/json";
+  const response = await fetch(url, init);
+  let result = {};
+  try { result = await response.json(); } catch { result = {}; }
+  if (!response.ok) throw new Error(result.detail || `请求失败 (${response.status})`);
+  return result;
+}
+function setView(name, title) {
+  state.view = name;
+  $$(".nav-item[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
+  if (title) $("#page-title").textContent = title;
+  $("#sidebar").classList.remove("open"); $(".mobile-overlay")?.classList.remove("show");
+}
+function showApp(user) {
+  state.user = user;
+  $("#login-screen").classList.add("hidden"); $("#app-shell").classList.remove("hidden");
+  $("#profile-name").textContent = user.username;
+  $("#profile-role").textContent = user.role === "admin" ? "root 管理员" : "学习成员";
+  $("#avatar").textContent = user.username.slice(0, 1).toUpperCase();
+  $("#nav-admin").classList.toggle("hidden", user.role !== "admin");
+  $("#today-label").textContent = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" }).format(new Date());
+  renderHome();
+}
+function showLogin() {
+  $("#app-shell").classList.add("hidden"); $("#login-screen").classList.remove("hidden");
+}
+function openBankDialog() { $("#bank-form").reset(); $("#bank-dialog").showModal(); }
+
+async function refreshBanks() { state.banks = await api("/api/banks"); return state.banks; }
+function emptyState(title, detail, button = "") {
+  return `<div class="empty-state"><div class="empty-icon">◌</div><h3>${escapeHtml(title)}</h3><p>${escapeHtml(detail)}</p>${button}</div>`;
+}
+function bankCard(bank, selected = false) {
+  return `<article class="bank-card"><div class="bank-card-head"><button class="bank-title-button" data-action="open-bank" data-id="${bank.id}">${escapeHtml(bank.title)}</button><input class="bank-select" type="checkbox" aria-label="选择${escapeHtml(bank.title)}" data-action="select-bank" data-id="${bank.id}" ${selected ? "checked" : ""}></div>
+    <p class="bank-description">${escapeHtml(bank.description || "还没有添加说明")}</p><div class="bank-meta"><span class="bank-count">${bank.question_count} 道题</span><span>更新于 ${new Date(bank.updated_at).toLocaleDateString()}</span></div></article>`;
+}
+async function renderHome() {
+  setView("home", "总览");
+  try {
+    const [stats] = await Promise.all([api("/api/dashboard"), refreshBanks()]);
+    $("#view").innerHTML = `<section class="welcome-card"><div class="welcome-content"><p class="eyebrow">A CALMER WAY TO PREPARE</p><h1>每天一点练习，<br>让知识慢慢变成直觉。</h1><p>把题目放进自己的题库，让复习更有方向。</p><button class="button" data-action="new-bank">创建第一个题库 <span>→</span></button></div><div class="welcome-art"><div class="art-page"><span>Q</span></div><div class="art-spark">✳</div></div></section>
+      <section class="stats-grid"><div class="stat-card"><div class="stat-top"><span>我的题库</span><span class="stat-icon">▤</span></div><div class="stat-value">${stats.banks}</div><div class="stat-sub">已整理的学习集合</div></div>
+      <div class="stat-card"><div class="stat-top"><span>收录题目</span><span class="stat-icon">✳</span></div><div class="stat-value">${stats.questions}</div><div class="stat-sub">持续积累，随时练习</div></div>
+      <div class="stat-card"><div class="stat-top"><span>答题次数</span><span class="stat-icon">↗</span></div><div class="stat-value">${stats.attempts}</div><div class="stat-sub">包含正确和错误记录</div></div>
+      <div class="stat-card"><div class="stat-top"><span>待强化错题</span><span class="stat-icon">⌁</span></div><div class="stat-value">${stats.wrong}</div><div class="stat-sub">随机练习会优先抽到</div></div></section>
+      <div class="section-heading"><h2>最近的题库</h2><button class="text-link" data-action="nav-banks">查看全部 →</button></div>
+      <div class="bank-grid">${state.banks.slice(0, 6).map((bank) => bankCard(bank, false)).join("")}</div>
+      ${state.banks.length ? `<div class="practice-cta"><button class="button primary" data-action="choose-practice">选择题库，开始错题强化 <span>→</span></button></div>` : emptyState("先创建一个题库", "你可以手动录入，也可以一次导入多张题目截图。", `<button class="button primary" data-action="new-bank">新建题库</button>`)}
+      ${stats.active_imports ? `<p class="muted" style="font-size:11px;margin-top:18px">有 ${stats.active_imports} 个图片识别任务正在进行。</p>` : ""}`;
+  } catch (error) { toast(error.message); }
+}
+async function renderBanks() {
+  setView("banks", "我的题库");
+  await refreshBanks();
+  $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">YOUR COLLECTIONS</p><h1>我的题库</h1><p>按主题整理问题，随时搜索、编辑或进入练习。</p></div><div class="heading-actions"><button class="button primary" data-action="new-bank">＋ 新建题库</button></div></div>
+    <div class="bank-toolbar"><div class="search-input"><input id="bank-search" placeholder="搜索题库名称或说明" aria-label="搜索题库"></div><button class="button secondary" data-action="choose-practice">从选中题库开始练习</button></div><div id="bank-grid" class="bank-grid"></div>`;
+  const filter = () => {
+    const term = $("#bank-search").value.toLocaleLowerCase();
+    const found = state.banks.filter((bank) => `${bank.title} ${bank.description}`.toLocaleLowerCase().includes(term));
+    $("#bank-grid").innerHTML = found.length ? found.map((bank) => bankCard(bank, false)).join("") : emptyState("没有匹配的题库", "试试其他搜索词，或创建一个新题库。");
+  };
+  $("#bank-search").addEventListener("input", filter); filter();
+}
+function typeName(kind) { return ({ single: "单选", multiple: "多选", fill: "填空", short: "简答" })[kind] || kind; }
+function optionsText(options) { return (options || []).map((option) => `${option.key}|${option.text}`).join("\n"); }
+function answersText(answers) { return (answers || []).join("\n"); }
+async function renderBank(bankId, searchTerm = "") {
+  const bank = state.banks.find((item) => item.id === bankId) || (await refreshBanks()).find((item) => item.id === bankId);
+  if (!bank) { toast("题库不存在或已删除。"); return renderBanks(); }
+  state.bankId = bankId; setView("bank", "题库详情");
+  const questions = await api(`/api/banks/${bankId}/questions?q=${encodeURIComponent(searchTerm)}`);
+  $("#view").innerHTML = `<div class="bank-detail-head"><button class="back-button" data-action="back-banks" aria-label="返回">←</button><div class="page-heading"><div><p class="eyebrow">QUESTION BANK</p><h1>${escapeHtml(bank.title)}</h1><p>${escapeHtml(bank.description || "整理和维护题目")}</p></div><div class="heading-actions"><button class="button secondary" data-action="import">⇧ 导入截图</button><button class="button primary" data-action="add-question">＋ 添加题目</button></div></div></div>
+    <div class="bank-toolbar"><div class="search-input"><input id="question-search" value="${escapeHtml(searchTerm)}" placeholder="搜索题干、答案解析或代码"></div><span class="tag">${questions.length} 道题</span><button class="button ghost" data-action="sequential-bank" data-id="${bankId}">按顺序刷题</button><button class="mini-button" data-action="edit-bank">编辑题库</button><button class="mini-button delete" data-action="delete-bank">删除题库</button></div>
+    <div id="question-list" class="question-list">${questions.length ? questions.map(questionRow).join("") : emptyState("题库还是空的", "可以手动录入题目，或上传教材截图批量识别。", `<button class="button primary" data-action="add-question">＋ 添加第一道题</button>`)}</div>`;
+  let timer;
+  $("#question-search").addEventListener("input", (event) => {
+    const term = event.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const matches = await api(`/api/banks/${bankId}/questions?q=${encodeURIComponent(term)}`);
+        $("#question-list").innerHTML = matches.length ? matches.map(questionRow).join("") : emptyState("没有找到题目", "试试其他关键词，或者录入一道新题。");
+      } catch (error) { toast(error.message); }
+    }, 220);
+  });
+}
+function questionRow(question) {
+  const options = question.options.length ? `<div class="question-options">${question.options.map((option) => `<div><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</div>`).join("")}</div>` : "";
+  return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${question.explanation ? `<div class="field-hint">解析：${escapeHtml(question.explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
+}
+function openQuestionEditor(bankId, question = null) {
+  const form = $("#question-form"); form.reset();
+  form.elements.bank_id.value = bankId;
+  form.elements.source.value = question?.source || "manual";
+  form.elements.source_label.value = question?.source === "ocr_ai" ? "图片识别 + AI 草稿" : "手动录入";
+  form.elements.question_id.value = question?.id || "";
+  form.elements.kind.value = question?.kind || "single";
+  form.elements.stem.value = question?.stem || "";
+  form.elements.options.value = optionsText(question?.options || []);
+  form.elements.answers.value = answersText(question?.answers || []);
+  form.elements.explanation.value = question?.explanation || "";
+  $("#question-dialog-title").textContent = question ? "编辑题目" : "添加题目";
+  $("#question-dialog").showModal();
+}
+
+function openPracticePicker(defaultIds = []) {
+  refreshBanks().then(() => {
+    const options = state.banks.map((bank) => `<label class="check-row"><input type="checkbox" value="${bank.id}" ${defaultIds.includes(bank.id) ? "checked" : ""}><span>${escapeHtml(bank.title)} <small class="muted">· ${bank.question_count} 道题</small></span></label>`).join("");
+    $("#practice-bank-choices").innerHTML = options || emptyState("先创建一个题库", "建立题库后就可以开始刷题。");
+    $("#practice-select-dialog").showModal();
+  }).catch((error) => toast(error.message));
+}
+async function startPractice(bankIds, mode) {
+  if (!bankIds.length) { toast("请至少选择一个题库。"); return; }
+  state.session = { bankIds, mode, seen: [], question: null, answered: false, count: 0 };
+  setView("practice", "刷题");
+  $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">FOCUSED REVIEW</p><h1>正在准备题目…</h1></div><button class="button ghost" data-action="end-practice">结束练习</button></div><div class="empty-state">正在抽取题目</div></div>`;
+  await nextQuestion();
+}
+async function nextQuestion() {
+  const session = state.session;
+  const result = await api("/api/practice/next", { method: "POST", body: JSON.stringify({ bank_ids: session.bankIds, mode: session.mode, exclude_ids: session.seen }) });
+  session.question = result.question; session.answered = false;
+  if (result.question) session.seen.push(result.question.id);
+  session.count += result.question ? 1 : 0;
+  renderPracticeQuestion();
+}
+function renderPracticeQuestion(result = null) {
+  const session = state.session, q = session.question;
+  if (!q) {
+    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">SESSION COMPLETE</p><h1>这轮练习完成。</h1><p>题库里暂时没有题目，可以先添加一些题目再来练习。</p></div></div><button class="button primary" data-action="end-practice">返回总览</button></div>`; return;
+  }
+  const kindLabel = typeName(q.kind);
+  const controls = q.kind === "single" || q.kind === "multiple" ? `<div class="practice-options">${q.options.map((option) => `<label class="answer-option"><input type="${q.kind === "single" ? "radio" : "checkbox"}" name="answer-choice" value="${escapeHtml(option.key)}"><span><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</span></label>`).join("")}</div>` : `<label class="practice-answer-input">${q.kind === "fill" ? "填写答案（多个空请按顺序换行填写）" : "输入你的答案"}<textarea id="free-answer" class="practice-input" placeholder="在这里写下答案…"></textarea></label>`;
+  const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${result.explanation ? `<p><strong>解析：</strong>${escapeHtml(result.explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
+  $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">本轮第 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><button class="mini-button" data-action="end-practice">结束练习</button></div>
+    <article class="practice-card"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><h2 class="practice-stem">${escapeHtml(q.stem)}</h2>${controls}${answerMarkup}
+      <div class="practice-footer">${result ? `<span class="field-hint">错题权重会随答对次数逐渐降低。</span>` : `<button class="button ghost" data-action="reveal-answer">显示答案</button><button class="button primary" data-action="submit-answer">提交答案 <span>→</span></button>`}${result ? `<button class="button primary" data-action="next-question">下一题 <span>→</span></button>` : ""}</div></article></div>`;
+}
+async function submitPracticeAnswer() {
+  const q = state.session.question;
+  let answer;
+  if (q.kind === "single") answer = $("input[name=answer-choice]:checked")?.value || "";
+  else if (q.kind === "multiple") answer = $$("input[name=answer-choice]:checked").map((input) => input.value);
+  else answer = $("#free-answer").value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  if (!answer.length) { toast("先填写或选择一个答案。"); return; }
+  state.session.answered = true;
+  const result = await api("/api/practice/submit", { method: "POST", body: JSON.stringify({ question_id: q.id, answer }) });
+  renderPracticeQuestion(result);
+}
+async function revealAnswer() {
+  const q = state.session.question;
+  const answer = await api("/api/practice/reveal", { method: "POST", body: JSON.stringify({ question_id: q.id }) });
+  renderPracticeQuestion({ correct: false, revealed: true, answers: answer.answers, explanation: answer.explanation, stats: q.stats || { wrong_count: 0, correct_streak: 0 } });
+}
+
+async function renderImport(bankId) {
+  const bank = state.banks.find((item) => item.id === bankId) || (await refreshBanks()).find((item) => item.id === bankId);
+  if (!bank) return renderBanks();
+  state.bankId = bankId; setView("import", "批量图片导入"); clearInterval(state.importTimer);
+  $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">LOCAL OCR · TEXT ONLY AI</p><h1>从截图导入题目</h1><p>当前题库：${escapeHtml(bank.title)}</p></div><button class="button ghost" data-action="open-bank" data-id="${bankId}">返回题库</button></div>
+    <div class="import-intro"><b>图片只在本机进行 OCR。</b> 使用日语 + 英语识别；识别文本会暂存在 SQLite。你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。原图在 OCR 完成后自动清除。</div>
+    <div class="upload-box"><div class="upload-icon">▧</div><strong>一次选择多张图片</strong><p>JPG、PNG、WebP、BMP · 最多 50 张，每张 20 MB</p><label class="button secondary" for="image-files">选择图片</label><input id="image-files" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" multiple></div>
+    <div id="import-status" class="job-progress"></div><div id="ocr-items"></div><div id="ai-drafts"></div>`;
+}
+async function uploadImages(files) {
+  if (!files.length) return;
+  if (files.length > 50) { toast("一次最多上传 50 张图片。"); return; }
+  const form = new FormData(); files.forEach((file) => form.append("files", file));
+  const result = await api(`/api/banks/${state.bankId}/imports`, { method: "POST", body: form });
+  state.jobId = result.id;
+  $("#import-status").innerHTML = `<span class="status-dot"></span> 已收到 ${result.count} 张图片，正在本地识别…`;
+  await pollImport();
+  state.importTimer = setInterval(pollImport, 1700);
+}
+async function pollImport() {
+  if (!state.jobId || state.view !== "import") return;
+  try {
+    const job = await api(`/api/import-jobs/${state.jobId}`);
+    const finished = job.items.filter((item) => item.status === "done" || item.status === "error").length;
+    $("#import-status").innerHTML = job.status === "completed" || job.status === "completed_with_errors" ? `<b>${finished} / ${job.items.length} 张处理完成</b> · 识别文本可编辑，选择要送给 AI 的页面。` : `<span class="status-dot"></span> 正在识别 ${finished} / ${job.items.length} 张图片…`;
+    $("#ocr-items").innerHTML = job.items.map((item, index) => `<article class="ocr-item"><div class="ocr-item-head"><input type="checkbox" class="ocr-select" data-id="${item.id}" ${item.status === "done" ? "checked" : "disabled"}><strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(item.filename)}</strong><span class="ocr-status">${item.status === "done" ? "已识别" : item.status === "error" ? `失败：${escapeHtml(item.error)}` : "识别中"}</span></div><textarea data-ocr-text="${item.id}" ${item.status !== "done" ? "disabled" : ""} placeholder="识别文本完成后显示在这里…">${escapeHtml(item.text)}</textarea></article>`).join("") + (job.items.length ? `<div class="heading-actions"><button class="button secondary" data-action="merge-pages">合并选中页文字</button><button class="button primary" data-action="generate-drafts">让 AI 生成题目与答案 <span>→</span></button></div>` : "");
+    if (job.status === "completed" || job.status === "completed_with_errors") clearInterval(state.importTimer);
+  } catch (error) { clearInterval(state.importTimer); toast(error.message); }
+}
+async function saveOcrEdits() {
+  if (!state.jobId) return [];
+  const selected = $$(".ocr-select:checked");
+  const items = [];
+  for (const checkbox of selected) {
+    const id = checkbox.dataset.id, area = $(`[data-ocr-text="${id}"]`);
+    await api(`/api/import-items/${id}`, { method: "PUT", body: JSON.stringify({ text: area.value }) });
+    items.push(id);
+  }
+  return items;
+}
+async function generateDrafts() {
+  const ids = await saveOcrEdits();
+  if (!ids.length) { toast("至少选择一个已识别页面。"); return; }
+  const button = $(`[data-action="generate-drafts"]`); button.disabled = true; button.textContent = "正在按文字分段并请求 AI…";
+  try {
+    const result = await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
+    renderDrafts(result.questions);
+    toast(`AI 返回 ${result.questions.length} 道题目草稿，请检查后再保存。`);
+  } finally { if (button) { button.disabled = false; button.innerHTML = "让 AI 生成题目与答案 <span>→</span>"; } }
+}
+function renderDrafts(questions) {
+  const container = $("#ai-drafts");
+  container.innerHTML = `<section class="ai-preview"><h3>AI 识别结果 · ${questions.length} 道草稿</h3><p class="field-hint">请检查题干、代码、选项和答案；需要修改时点“编辑”，确认后保存到当前题库。</p>${questions.map((question, index) => {
+    const draft = { kind: ["single", "multiple", "fill", "short"].includes(question.kind) ? question.kind : "single", stem: question.stem || "", options: Array.isArray(question.options) ? question.options : [], answers: Array.isArray(question.answers) ? question.answers : (question.answers ? [question.answers] : []), explanation: question.explanation || "", source: "ocr_ai" };
+    const packed = encodeURIComponent(JSON.stringify(draft));
+    return `<article class="draft-card"><div class="draft-meta">${typeName(draft.kind)}${question.needs_review ? ` · <span style="color:#bb6d32">需要检查：${escapeHtml(question.review_note || "题目可能不完整")}</span>` : ""}</div><h4>${escapeHtml(draft.stem)}</h4><div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-draft="${packed}">编辑</button><button class="button primary compact" data-action="save-draft" data-draft="${packed}">确认并加入题库</button></div></article>`;
+  }).join("")}</section>`;
+}
+function mergeSelectedPages() {
+  const areas = $$(".ocr-select:checked").map((checkbox) => $(`[data-ocr-text="${checkbox.dataset.id}"]`)).filter(Boolean);
+  if (areas.length < 2) { toast("至少选择两页才能合并。"); return; }
+  const combined = areas.map((area) => area.value.trim()).join("\n\n--- 下一页 ---\n\n");
+  areas[0].value = combined;
+  areas.slice(1).forEach((area) => { area.value = ""; area.dispatchEvent(new Event("input", { bubbles: true })); });
+  toast("文字已合并到第一张图的编辑框；AI 会只处理该合并页。请检查后发送。");
+}
+
+async function renderAdmin() {
+  setView("admin", "管理设置");
+  const [users, settings] = await Promise.all([api("/api/admin/users"), api("/api/admin/ai")]);
+  $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>管理设置</h1><p>管理登录用户和用于答案生成的 OpenAI 兼容接口。</p></div></div><div class="admin-grid">
+    <section class="panel"><h2>AI 答案服务</h2><p>OCR 图片不会发送到此服务。这里只发送整理后的文字。API Key 在数据库中使用本机密钥加密保存。</p><form id="ai-settings-form" class="stack-form"><label>API 地址<input name="base_url" required value="${escapeHtml(settings.base_url)}" placeholder="https://api.openai.com/v1"></label><label>模型名称<input name="model" required value="${escapeHtml(settings.model)}" placeholder="例如 gpt-4o-mini"></label><label>API Key${settings.key_configured ? " · 已保存，留空保持不变" : ""}<input name="api_key" type="password" autocomplete="new-password" placeholder="sk-…" ${settings.key_configured ? "" : "required"}></label><button class="button primary" type="submit">加密保存设置 <span>→</span></button></form></section>
+    <section class="panel"><h2>用户管理</h2><p>创建独立账号。每个用户有自己的题库和答题记录。</p><form id="user-form" class="stack-form"><label>用户名<input name="username" required minlength="3" maxlength="40" placeholder="字母、数字或 _ . -"></label><label>初始密码<input name="password" type="password" required minlength="10" autocomplete="new-password" placeholder="至少 10 个字符"></label><button class="button secondary" type="submit">＋ 创建用户</button></form><div style="overflow-x:auto;margin-top:18px"><table class="user-table"><thead><tr><th>用户</th><th>权限</th><th>创建时间</th><th></th></tr></thead><tbody>${users.map((user) => `<tr><td>${escapeHtml(user.username)}</td><td>${user.role === "admin" ? "管理员" : "成员"}</td><td>${new Date(user.created_at).toLocaleDateString()}</td><td>${user.role === "user" ? `<button class="mini-button delete" data-action="delete-user" data-id="${user.id}">删除</button>` : ""}</td></tr>`).join("")}</tbody></table></div></section>
+    <section class="panel"><h2>部署与数据</h2><p>数据库保存在项目的 <code>data/</code> 文件夹。Tailscale 同网设备可以通过主机的 Tailscale IP 和端口 8080 访问。</p><span class="tag">SQLite · 本机持久化</span> <span class="tag">图片本地 OCR</span> <span class="tag">日语 + 英语</span></section></div>`;
+}
+
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); const data = new FormData(event.currentTarget);
+  try { const result = await api("/api/login", { method: "POST", body: JSON.stringify({ username: data.get("username"), password: data.get("password") }) }); showApp(result.user); }
+  catch (error) { toast(error.message); }
+});
+$("#bank-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); const data = new FormData(event.currentTarget);
+  try { const bank = await api("/api/banks", { method: "POST", body: JSON.stringify({ title: data.get("title"), description: data.get("description") }) }); $("#bank-dialog").close(); await refreshBanks(); toast("题库已创建。"); renderBank(bank.id); }
+  catch (error) { toast(error.message); }
+});
+$("#question-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); const form = event.currentTarget;
+  const kind = form.elements.kind.value;
+  const options = form.elements.options.value.split(/\r?\n/).map((line, index) => {
+    const pieces = line.split("|"); return { key: (pieces.length > 1 ? pieces.shift() : String.fromCharCode(65 + index)).trim(), text: pieces.join("|").trim() };
+  }).filter((option) => option.text);
+  const answers = form.elements.answers.value.split(kind === "multiple" ? /[,，\s]+/ : /\r?\n/).map((item) => item.trim()).filter(Boolean);
+  const payload = { kind, stem: form.elements.stem.value, options, answers, explanation: form.elements.explanation.value, source: form.elements.source.value };
+  try {
+    const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
+    await api(id ? `/api/questions/${id}` : `/api/banks/${bankId}/questions`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
+    $("#question-dialog").close(); toast("题目已保存。"); renderBank(Number(bankId));
+  } catch (error) { toast(error.message); }
+});
+$("#practice-select-form").addEventListener("submit", (event) => {
+  event.preventDefault(); const ids = $$("#practice-bank-choices input:checked").map((input) => Number(input.value));
+  const mode = new FormData(event.currentTarget).get("mode"); $("#practice-select-dialog").close(); startPractice(ids, mode).catch((error) => toast(error.message));
+});
+$("#view").addEventListener("change", async (event) => {
+  if (event.target.id !== "image-files") return;
+  const files = [...event.target.files]; event.target.value = "";
+  try { await uploadImages(files); } catch (error) { toast(error.message); }
+});
+$("#view").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-action]"); if (!button) return;
+  const action = button.dataset.action, id = Number(button.dataset.id);
+  try {
+    if (action === "new-bank") openBankDialog();
+    else if (action === "nav-banks" || action === "back-banks") renderBanks();
+    else if (action === "open-bank") renderBank(id);
+    else if (action === "add-question") openQuestionEditor(state.bankId);
+    else if (action === "edit-question") {
+      const questions = await api(`/api/banks/${state.bankId}/questions`); const q = questions.find((item) => item.id === id); if (q) openQuestionEditor(state.bankId, q);
+    } else if (action === "delete-question") {
+      if (confirm("确定删除这道题目吗？答题记录也会一并移除。")) { await api(`/api/questions/${id}`, { method: "DELETE" }); toast("题目已删除。"); renderBank(state.bankId); }
+    } else if (action === "delete-bank") {
+      if (confirm("确定删除整个题库吗？其中题目和答题记录也会删除。")) { await api(`/api/banks/${state.bankId}`, { method: "DELETE" }); toast("题库已删除。"); renderBanks(); }
+    } else if (action === "edit-bank") {
+      const bank = state.banks.find((item) => item.id === state.bankId); const title = prompt("题库名称", bank?.title || ""); if (title === null) return;
+      const description = prompt("题库说明", bank?.description || "") ?? ""; await api(`/api/banks/${state.bankId}`, { method: "PUT", body: JSON.stringify({ title, description }) }); await refreshBanks(); renderBank(state.bankId);
+    } else if (action === "import") renderImport(state.bankId);
+    else if (action === "choose-practice") {
+      const selected = $$("#view .bank-select:checked").map((input) => Number(input.dataset.id));
+      openPracticePicker(selected);
+    }
+    else if (action === "sequential-bank") startPractice([id], "sequential");
+    else if (action === "submit-answer") await submitPracticeAnswer();
+    else if (action === "reveal-answer") await revealAnswer();
+    else if (action === "next-question") await nextQuestion();
+    else if (action === "end-practice") renderHome();
+    else if (action === "generate-drafts") await generateDrafts();
+    else if (action === "merge-pages") mergeSelectedPages();
+    else if (action === "save-draft" || action === "edit-draft") {
+      const draft = JSON.parse(decodeURIComponent(button.dataset.draft));
+      if (action === "edit-draft") openQuestionEditor(state.bankId, draft);
+      else { await api(`/api/banks/${state.bankId}/questions`, { method: "POST", body: JSON.stringify(draft) }); button.textContent = "已加入题库 ✓"; button.disabled = true; toast("AI 题目已加入题库。"); }
+    } else if (action === "delete-user") {
+      if (confirm("删除用户会一并删除其题库和答题记录。确定继续吗？")) { await api(`/api/admin/users/${id}`, { method: "DELETE" }); toast("用户已删除。"); renderAdmin(); }
+    }
+  } catch (error) { toast(error.message); }
+});
+$("#view").addEventListener("submit", async (event) => {
+  if (event.target.id === "ai-settings-form") {
+    event.preventDefault(); const data = new FormData(event.target);
+    try { await api("/api/admin/ai", { method: "PUT", body: JSON.stringify({ base_url: data.get("base_url"), model: data.get("model"), api_key: data.get("api_key") }) }); toast("AI 设置已加密保存。"); renderAdmin(); }
+    catch (error) { toast(error.message); }
+  } else if (event.target.id === "user-form") {
+    event.preventDefault(); const data = new FormData(event.target);
+    try { await api("/api/admin/users", { method: "POST", body: JSON.stringify({ username: data.get("username"), password: data.get("password") }) }); toast("新用户已创建。"); renderAdmin(); }
+    catch (error) { toast(error.message); }
+  }
+});
+$("#top-new-bank").addEventListener("click", openBankDialog);
+$("#menu-toggle").addEventListener("click", () => {
+  const sidebar = $("#sidebar");
+  if (window.matchMedia("(max-width: 760px)").matches) {
+    sidebar.classList.toggle("open");
+    let overlay = $(".mobile-overlay"); if (!overlay) { overlay = document.createElement("div"); overlay.className = "mobile-overlay"; document.body.append(overlay); overlay.addEventListener("click", () => { sidebar.classList.remove("open"); overlay.classList.remove("show"); }); }
+    overlay.classList.toggle("show", sidebar.classList.contains("open"));
+  } else sidebar.classList.toggle("collapsed");
+});
+$("#logout-button").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); state.user = null; showLogin(); });
+$("#password-button").addEventListener("click", () => { $("#password-form").reset(); $("#password-dialog").showModal(); });
+$("#password-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); const data = new FormData(event.currentTarget);
+  try {
+    await api("/api/account/password", { method: "PUT", body: JSON.stringify({ current_password: data.get("current_password"), new_password: data.get("new_password") }) });
+    $("#password-dialog").close(); toast("密码已更新。");
+  } catch (error) { toast(error.message); }
+});
+$$(".nav-item[data-view]").forEach((item) => item.addEventListener("click", () => {
+  const view = item.dataset.view;
+  if (view === "home") renderHome(); else if (view === "banks") renderBanks(); else if (view === "practice") openPracticePicker(); else if (view === "admin") renderAdmin().catch((error) => toast(error.message));
+}));
+$$(".close-modal").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
+$(".brand").addEventListener("click", (event) => { event.preventDefault(); renderHome(); });
+
+(async function init() {
+  try {
+    const boot = await api("/api/bootstrap");
+    if (boot.user) showApp(boot.user); else showLogin();
+  } catch (error) { showLogin(); toast(error.message); }
+})();
