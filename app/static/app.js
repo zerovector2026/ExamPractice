@@ -1,6 +1,6 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null,
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null,
   drafts: [], draftEditIndex: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
@@ -109,7 +109,7 @@ function openQuestionEditor(bankId, question = null, draftIndex = null) {
   form.elements.bank_id.value = bankId;
   form.elements.source.value = question?.source || "manual";
   form.elements.source_label.value = question?.source === "ocr_ai" ? "图片识别 + AI 草稿" : "手动录入";
-  form.elements.question_id.value = question?.id || "";
+  form.elements.question_id.value = draftIndex === null ? (question?.id || "") : "";
   form.elements.kind.value = question?.kind || "single";
   form.elements.stem.value = question?.stem || "";
   form.elements.options.value = optionsText(question?.options || []);
@@ -224,8 +224,17 @@ async function generateDrafts() {
   const ids = await saveOcrEdits();
   if (!ids.length) { toast("至少选择一个已识别页面。"); return; }
   state.aiJobId = state.jobId;
-  await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
-  pollAiJob(); clearInterval(state.aiTimer); state.aiTimer = setInterval(pollAiJob, 1700);
+  const button = $("[data-action='generate-drafts']");
+  if (button) { button.disabled = true; button.textContent = `让 AI 生成题目与答案（0/${ids.length}）`; }
+  try {
+    await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
+    const floater = $("#ai-background"); floater.classList.remove("hidden", "complete", "failed");
+    floater.innerHTML = `AI 正在启动（0/${ids.length}）<small>点击返回导入页</small>`;
+    clearInterval(state.aiTimer); await pollAiJob(); state.aiTimer = setInterval(pollAiJob, 1700);
+  } catch (error) {
+    if (button) { button.disabled = false; button.textContent = "让 AI 生成题目与答案 →"; }
+    throw error;
+  }
 }
 async function pollAiJob() {
   const jobId = state.aiJobId; if (!jobId) return;
@@ -367,7 +376,10 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "next-question") await nextQuestion();
     else if (action === "end-practice") renderHome();
     else if (action === "generate-drafts") await generateDrafts();
-    else if (action === "background-ai") renderHome();
+    else if (action === "background-ai") {
+      state.backgroundReturn = { bankId: state.bankId, jobId: state.jobId, scrollY: window.scrollY };
+      renderHome();
+    }
     else if (action === "merge-pages") mergeSelectedPages();
     else if (action === "save-all-drafts") await saveDraftsBulk();
     else if (action === "save-draft") {
@@ -394,7 +406,15 @@ $("#view").addEventListener("submit", async (event) => {
 });
 $("#top-new-bank").addEventListener("click", openBankDialog);
 $("#ai-background").addEventListener("click", () => {
-  if (state.aiJobId) { const jobId = state.aiJobId; api(`/api/import-jobs/${jobId}`).then((job) => renderImport(job.bank_id)).then(async () => { state.jobId = jobId; await pollImport(); await loadAiDrafts(); drawDrafts(); }).catch((error) => toast(error.message)); }
+  if (state.aiJobId) {
+    const jobId = state.aiJobId, saved = state.backgroundReturn;
+    api(`/api/import-jobs/${jobId}`).then(async (job) => {
+      await renderImport(saved?.bankId || job.bank_id);
+      state.jobId = saved?.jobId || jobId;
+      await pollImport(); await loadAiDrafts(); drawDrafts();
+      requestAnimationFrame(() => window.scrollTo(0, saved?.scrollY || 0));
+    }).catch((error) => toast(error.message));
+  }
 });
 $("#menu-toggle").addEventListener("click", () => {
   const sidebar = $("#sidebar");

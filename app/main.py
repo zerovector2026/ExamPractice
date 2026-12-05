@@ -966,7 +966,7 @@ async def process_ai_generation(job_id: str) -> None:
                 draft_ids.append(draft_id)
             with db() as conn:
                 total = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=? AND status IN ('pending','invalid')", (job_id,)).fetchone()[0]
-                processed = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=? AND status IN ('pending','duplicate')", (job_id,)).fetchone()[0]
+                processed = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=? AND (status IN ('pending','duplicate') OR (status='invalid' AND attempts>=2))", (job_id,)).fetchone()[0]
                 conn.execute("UPDATE import_jobs SET ai_total=?,ai_processed=?,updated_at=? WHERE id=?", (total, processed, utcnow(), job_id))
             malformed = [(idx, draft_id, q) for idx, (draft_id, q) in enumerate(zip(draft_ids, questions)) if draft_validation_errors(q)]
             if malformed:
@@ -991,7 +991,7 @@ async def process_ai_generation(job_id: str) -> None:
                                      (json.dumps(replacement, ensure_ascii=False), json.dumps(errors, ensure_ascii=False),
                                       "invalid" if errors else "pending", draft_id))
             with db() as conn:
-                drafts = conn.execute("SELECT id,question_json,status FROM import_drafts WHERE job_id=? ORDER BY sort_order", (job_id,)).fetchall()
+                drafts = conn.execute("SELECT id,question_json,status,attempts FROM import_drafts WHERE job_id=? ORDER BY sort_order", (job_id,)).fetchall()
                 seen: set[str] = set()
                 for draft in drafts:
                     if draft["status"] != "pending":
@@ -1007,7 +1007,8 @@ async def process_ai_generation(job_id: str) -> None:
                     else:
                         seen.add(signature)
                 total = len(drafts)
-                processed = sum(1 for row in drafts if row["status"] in {"pending", "duplicate"})
+                processed = sum(1 for row in drafts if row["status"] in {"pending", "duplicate"}
+                                or (row["status"] == "invalid" and row["attempts"] >= 2))
                 conn.execute("UPDATE import_jobs SET ai_total=?,ai_processed=?,updated_at=? WHERE id=?", (total, processed, utcnow(), job_id))
         with db() as conn:
             total = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=?", (job_id,)).fetchone()[0]
