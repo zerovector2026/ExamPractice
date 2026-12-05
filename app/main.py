@@ -493,6 +493,20 @@ async def add_question(bank_id: int, request: Request) -> dict[str, Any]:
         return question_public(conn.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone(), True)
 
 
+@app.post("/api/banks/{bank_id}/questions/bulk")
+async def add_questions_bulk(bank_id: int, request: Request) -> list[dict[str, Any]]:
+    user, payload = require_user(request), await request.json()
+    questions = payload.get("questions", [])
+    if not isinstance(questions, list) or not questions or len(questions) > 200:
+        raise HTTPException(422, "请提供 1–200 道待加入的题目。")
+    with db() as conn:
+        require_bank(conn, bank_id, user["id"])
+        ids = [create_question(conn, bank_id, question) for question in questions]
+        conn.execute("UPDATE banks SET updated_at=? WHERE id=?", (utcnow(), bank_id))
+        rows = [conn.execute("SELECT * FROM questions WHERE id=?", (question_id,)).fetchone() for question_id in ids]
+        return [question_public(row, True) for row in rows]
+
+
 @app.put("/api/questions/{question_id}")
 async def edit_question(question_id: int, request: Request) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()

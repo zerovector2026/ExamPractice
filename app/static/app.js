@@ -1,6 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null,
+  drafts: [], savedDrafts: new Set(), draftEditIndex: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
 function escapeHtml(value = "") {
@@ -102,8 +103,9 @@ function questionRow(question) {
   const options = question.options.length ? `<div class="question-options">${question.options.map((option) => `<div><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</div>`).join("")}</div>` : "";
   return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${question.explanation ? `<div class="field-hint">解析：${escapeHtml(question.explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
 }
-function openQuestionEditor(bankId, question = null) {
+function openQuestionEditor(bankId, question = null, draftIndex = null) {
   const form = $("#question-form"); form.reset();
+  state.draftEditIndex = draftIndex;
   form.elements.bank_id.value = bankId;
   form.elements.source.value = question?.source || "manual";
   form.elements.source_label.value = question?.source === "ocr_ai" ? "图片识别 + AI 草稿" : "手动录入";
@@ -229,12 +231,33 @@ async function generateDrafts() {
   } finally { if (button) { button.disabled = false; button.innerHTML = "让 AI 生成题目与答案 <span>→</span>"; } }
 }
 function renderDrafts(questions) {
+  state.drafts = questions.map((question) => ({
+    kind: ["single", "multiple", "fill", "short"].includes(question.kind) ? question.kind : "single",
+    stem: question.stem || "",
+    options: Array.isArray(question.options) ? question.options.map((option, index) => typeof option === "string" ? { key: String.fromCharCode(65 + index), text: option } : option) : [],
+    answers: Array.isArray(question.answers) ? question.answers : (question.answers ? [question.answers] : []),
+    explanation: question.explanation || "", source: "ocr_ai", needs_review: Boolean(question.needs_review),
+    review_note: question.review_note || ""
+  }));
+  state.savedDrafts = new Set();
+  drawDrafts();
+}
+function drawDrafts() {
   const container = $("#ai-drafts");
-  container.innerHTML = `<section class="ai-preview"><h3>AI 识别结果 · ${questions.length} 道草稿</h3><p class="field-hint">请检查题干、代码、选项和答案；需要修改时点“编辑”，确认后保存到当前题库。</p>${questions.map((question, index) => {
-    const draft = { kind: ["single", "multiple", "fill", "short"].includes(question.kind) ? question.kind : "single", stem: question.stem || "", options: Array.isArray(question.options) ? question.options : [], answers: Array.isArray(question.answers) ? question.answers : (question.answers ? [question.answers] : []), explanation: question.explanation || "", source: "ocr_ai" };
+  const pending = state.drafts.filter((_, index) => !state.savedDrafts.has(index)).length;
+  container.innerHTML = `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道草稿</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "全部已加入题库 ✓"}</button></div><p class="field-hint">请检查题干、代码、选项和答案；可先编辑单题，再一键加入其余草稿。批量保存会整体成功或整体回滚。</p>${state.drafts.map((draft, index) => {
     const packed = encodeURIComponent(JSON.stringify(draft));
-    return `<article class="draft-card"><div class="draft-meta">${typeName(draft.kind)}${question.needs_review ? ` · <span style="color:#bb6d32">需要检查：${escapeHtml(question.review_note || "题目可能不完整")}</span>` : ""}</div><h4>${escapeHtml(draft.stem)}</h4><div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-draft="${packed}">编辑</button><button class="button primary compact" data-action="save-draft" data-draft="${packed}">确认并加入题库</button></div></article>`;
+    return `<article class="draft-card"><div class="draft-meta">${typeName(draft.kind)}${draft.needs_review ? ` · <span style="color:#bb6d32">需要检查：${escapeHtml(draft.review_note || "题目可能不完整")}</span>` : ""}</div><h4>${escapeHtml(draft.stem)}</h4><div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button><button class="button ${state.savedDrafts.has(index) ? "secondary" : "primary"} compact" data-action="save-draft" data-index="${index}" ${state.savedDrafts.has(index) ? "disabled" : ""}>${state.savedDrafts.has(index) ? "已加入 ✓" : "单独加入"}</button></div></article>`;
   }).join("")}</section>`;
+}
+async function saveDraftsBulk() {
+  const pending = state.drafts.filter((_, index) => !state.savedDrafts.has(index));
+  if (!pending.length) return;
+  const button = $("[data-action='save-all-drafts']"); if (button) { button.disabled = true; button.textContent = "正在加入题库…"; }
+  try {
+    await api(`/api/banks/${state.bankId}/questions/bulk`, { method: "POST", body: JSON.stringify({ questions: pending }) });
+    state.drafts.forEach((_, index) => state.savedDrafts.add(index)); drawDrafts(); toast(`已将 ${pending.length} 道题目和答案加入题库。`);
+  } catch (error) { if (button) { button.disabled = false; button.textContent = `一键加入题库（${pending.length}）`; } toast(error.message); }
 }
 function mergeSelectedPages() {
   const areas = $$(".ocr-select:checked").map((checkbox) => $(`[data-ocr-text="${checkbox.dataset.id}"]`)).filter(Boolean);
@@ -274,6 +297,11 @@ $("#question-form").addEventListener("submit", async (event) => {
   const payload = { kind, stem: form.elements.stem.value, options, answers, explanation: form.elements.explanation.value, source: form.elements.source.value };
   try {
     const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
+    if (!id && state.draftEditIndex !== null) {
+      await api(`/api/banks/${bankId}/questions`, { method: "POST", body: JSON.stringify(payload) });
+      state.savedDrafts.add(state.draftEditIndex); state.draftEditIndex = null;
+      $("#question-dialog").close(); toast("修改后的题目已加入题库。"); drawDrafts(); return;
+    }
     await api(id ? `/api/questions/${id}` : `/api/banks/${bankId}/questions`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
     $("#question-dialog").close(); toast("题目已保存。"); renderBank(Number(bankId));
   } catch (error) { toast(error.message); }
@@ -328,10 +356,13 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "end-practice") renderHome();
     else if (action === "generate-drafts") await generateDrafts();
     else if (action === "merge-pages") mergeSelectedPages();
-    else if (action === "save-draft" || action === "edit-draft") {
-      const draft = JSON.parse(decodeURIComponent(button.dataset.draft));
-      if (action === "edit-draft") openQuestionEditor(state.bankId, draft);
-      else { await api(`/api/banks/${state.bankId}/questions`, { method: "POST", body: JSON.stringify(draft) }); button.textContent = "已加入题库 ✓"; button.disabled = true; toast("AI 题目已加入题库。"); }
+    else if (action === "save-all-drafts") await saveDraftsBulk();
+    else if (action === "save-draft") {
+      const index = Number(button.dataset.index), draft = state.drafts[index];
+      await api(`/api/banks/${state.bankId}/questions`, { method: "POST", body: JSON.stringify(draft) });
+      state.savedDrafts.add(index); drawDrafts(); toast("题目已加入题库。");
+    } else if (action === "edit-draft") {
+      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], index);
     } else if (action === "delete-user") {
       if (confirm("删除用户会一并删除其题库和答题记录。确定继续吗？")) { await api(`/api/admin/users/${id}`, { method: "DELETE" }); toast("用户已删除。"); renderAdmin(); }
     }
