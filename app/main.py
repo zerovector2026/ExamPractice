@@ -1077,6 +1077,7 @@ def get_ai_status(job_id: str, request: Request) -> dict[str, Any]:
 @app.put("/api/import-drafts/{draft_id}")
 async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()
+    force_recheck = bool(payload.pop("force_recheck", False))
     def comparable(value: dict[str, Any]) -> dict[str, Any]:
         options = value.get("options") if isinstance(value.get("options"), list) else []
         answers = value.get("answers") if isinstance(value.get("answers"), list) else []
@@ -1098,7 +1099,7 @@ async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]
         if not row:
             raise HTTPException(404, "AI 草稿不存在。")
         existing = parse_json(row["question_json"], {})
-        if comparable(existing) == comparable(payload):
+        if not force_recheck and comparable(existing) == comparable(payload):
             return {"unchanged": True, "draft": public_draft(row)}
         job = conn.execute("SELECT bank_id FROM import_jobs WHERE id=?", (row["job_id"],)).fetchone()
         settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()

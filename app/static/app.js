@@ -266,7 +266,7 @@ function drawDrafts() {
   container.innerHTML = state.drafts.length ? `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道待处理</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "没有可导入题目"}</button></div><p class="field-hint">格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。</p>${state.drafts.map((draft, index) => {
     const invalid = draft.status === "invalid", duplicate = draft.status === "duplicate";
     const options = Array.isArray(draft.options) && draft.options.length ? `<div class="question-options">${draft.options.map((option, i) => { const value = typeof option === "string" ? { key: String.fromCharCode(65 + i), text: option } : option; return `<div><b>${escapeHtml(value.key || "")}. </b>${escapeHtml(value.text || "")}</div>`; }).join("")}</div>` : "";
-    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button><button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
+    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
   }).join("")}</section>` : "";
 }
 async function saveDraftsBulk() {
@@ -398,6 +398,11 @@ $("#view").addEventListener("click", async (event) => {
       await loadAiDrafts(); drawDrafts(); toast("题目已加入题库。");
     } else if (action === "edit-draft") {
       const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], state.drafts[index].id);
+    } else if (action === "retry-draft") {
+      const draft = state.drafts[Number(button.dataset.index)]; button.disabled = true; button.textContent = "AI 正在重新检查…";
+      const result = await api(`/api/import-drafts/${draft.id}`, { method: "PUT", body: JSON.stringify({ ...draft, force_recheck: true }) });
+      await loadAiDrafts(); drawDrafts();
+      toast(result.draft.status === "pending" ? "AI 复核通过，可以导入。" : result.draft.status === "duplicate" ? "AI 复核后发现重复，不能导入。" : `仍未通过：${(result.draft.errors || []).join("；")}`);
     } else if (action === "delete-user") {
       if (confirm("删除用户会一并删除其题库和答题记录。确定继续吗？")) { await api(`/api/admin/users/${id}`, { method: "DELETE" }); toast("用户已删除。"); renderAdmin(); }
     }
