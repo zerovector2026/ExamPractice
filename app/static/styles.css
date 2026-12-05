@@ -16,3 +16,4 @@
 @media(max-width:760px){.practice-toolbar{flex-wrap:wrap;gap:8px}.practice-toolbar-actions{width:100%;justify-content:space-between}.practice-progress{order:3;width:100%}.ai-task-nav{font-size:11px}}
 .button.secondary{background:#dce6e3;color:#243a36;border:1px solid #c4d2ce}.button.secondary:hover{background:#cbd9d5;color:#18312c}.button.secondary:focus-visible{outline:3px solid #7da99e;outline-offset:2px}
 .practice-card .answer-option,.practice-card .practice-input{font-size:var(--practice-font-size,12px)}
+.practice-card .practice-stem,.practice-card .answer-option,.practice-card .answer-option span,.practice-card .practice-input{font-size:var(--practice-font-size,12px)!important}
