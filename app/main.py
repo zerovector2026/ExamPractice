@@ -649,7 +649,7 @@ def get_ai_settings(request: Request) -> dict[str, Any]:
     with db() as conn:
         row = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
     return {"base_url": row["base_url"] if row else "https://api.openai.com/v1",
-            "model": row["model"] if row else "", "key_configured": bool(row and row["api_key_ciphertext"]),
+            "model": row["model"] if row else "gpt-6.2-sol", "key_configured": bool(row and row["api_key_ciphertext"]),
             "updated_at": row["updated_at"] if row else None}
 
 
@@ -844,9 +844,13 @@ async def generate_import_questions(job_id: str, request: Request) -> dict[str, 
     async with httpx.AsyncClient(timeout=150) as client:
         for group in groups:
             url = settings["base_url"].rstrip("/") + "/chat/completions"
-            body = {"model": settings["model"], "temperature": 0.15,
+            body = {"model": settings["model"],
                     "messages": [{"role": "system", "content": system_prompt},
                                  {"role": "user", "content": "Parse and solve these OCR question pages.\n\n" + group}]}
+            if settings["model"].lower().startswith(("gpt-6-", "gpt-6.")):
+                body["reasoning_effort"] = "medium"
+            else:
+                body["temperature"] = 0.15
             response = await client.post(url, headers={"Authorization": f"Bearer {key}"},
                                          json={**body, "response_format": {"type": "json_object"}})
             if response.status_code in (400, 422):
