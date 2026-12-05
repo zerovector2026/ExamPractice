@@ -6,6 +6,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import sqlite3
 import string
 import threading
@@ -759,6 +760,34 @@ def get_import_job(job_id: str, request: Request) -> dict[str, Any]:
             raise HTTPException(404, "导入任务不存在。")
         items = conn.execute("SELECT id,filename,status,text,error,sort_order FROM import_items WHERE job_id=? ORDER BY sort_order", (job_id,)).fetchall()
     return {"id": job["id"], "bank_id": job["bank_id"], "status": job["status"], "items": [dict(row) for row in items]}
+
+
+@app.get("/api/banks/{bank_id}/imports")
+def list_import_jobs(bank_id: int, request: Request) -> list[dict[str, Any]]:
+    user = require_user(request)
+    with db() as conn:
+        require_bank(conn, bank_id, user["id"])
+        rows = conn.execute(
+            "SELECT j.id,j.status,j.created_at,j.updated_at,COUNT(i.id) AS item_count "
+            "FROM import_jobs j LEFT JOIN import_items i ON i.job_id=j.id "
+            "WHERE j.bank_id=? AND j.user_id=? GROUP BY j.id ORDER BY j.created_at DESC",
+            (bank_id, user["id"]),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.delete("/api/import-jobs/{job_id}")
+def delete_import_job(job_id: str, request: Request) -> dict[str, bool]:
+    user = require_user(request)
+    with db() as conn:
+        row = conn.execute("SELECT status FROM import_jobs WHERE id=? AND user_id=?", (job_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "导入记录不存在。")
+        if row["status"] in {"queued", "processing"}:
+            raise HTTPException(409, "识别尚未结束，完成后即可清理。")
+        conn.execute("DELETE FROM import_jobs WHERE id=?", (job_id,))
+    shutil.rmtree(UPLOAD_DIR / job_id, ignore_errors=True)
+    return {"ok": True}
 
 
 @app.put("/api/import-items/{item_id}")

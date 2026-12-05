@@ -7,3 +7,5 @@
 @media(max-width:760px){.app-shell:has(.sidebar.collapsed) .main-area{margin-left:0;width:100%}}
 
 .sidebar.collapsed .profile-row{flex-direction:column;gap:4px}.sidebar.collapsed .avatar{width:30px;height:30px}
+
+.import-history{margin-top:32px}.import-history-row{display:flex;align-items:center;gap:10px;padding:10px 13px;margin:6px 0;background:#fff;border:1px solid #e8edeb;border-radius:10px;font-size:10px}.import-history-row strong{font-weight:550;flex:1}.import-history-row .status-dot{flex:none}@media(max-width:760px){.import-history-row{flex-wrap:wrap}.import-history-row strong{min-width:70%;order:1}.import-history-row .status-dot{order:0}.import-history-row .ocr-status{order:2}.import-history-row button{order:3}}

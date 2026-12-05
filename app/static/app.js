@@ -175,7 +175,13 @@ async function renderImport(bankId) {
   $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">LOCAL OCR · TEXT ONLY AI</p><h1>从截图导入题目</h1><p>当前题库：${escapeHtml(bank.title)}</p></div><button class="button ghost" data-action="open-bank" data-id="${bankId}">返回题库</button></div>
     <div class="import-intro"><b>图片只在本机进行 OCR。</b> 使用日语 + 英语识别；识别文本会暂存在 SQLite。你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。原图在 OCR 完成后自动清除。</div>
     <div class="upload-box"><div class="upload-icon">▧</div><strong>一次选择多张图片</strong><p>JPG、PNG、WebP、BMP · 最多 50 张，每张 20 MB</p><label class="button secondary" for="image-files">选择图片</label><input id="image-files" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" multiple></div>
-    <div id="import-status" class="job-progress"></div><div id="ocr-items"></div><div id="ai-drafts"></div>`;
+    <div id="import-status" class="job-progress"></div><div id="ocr-items"></div><div id="ai-drafts"></div><section class="import-history"><div class="section-heading"><h2>本机识别记录</h2><span class="field-hint">文字仅保存在本机，完成后可清理</span></div><div id="import-history-list"></div></section>`;
+  refreshImportHistory(bankId).catch((error) => toast(error.message));
+}
+async function refreshImportHistory(bankId) {
+  const list = $("#import-history-list"); if (!list) return;
+  const jobs = await api(`/api/banks/${bankId}/imports`);
+  list.innerHTML = jobs.length ? jobs.map((job) => `<div class="import-history-row"><span class="status-dot"></span><strong>${new Date(job.created_at).toLocaleString()} · ${job.item_count} 张图片</strong><span class="ocr-status">${job.status === "completed" ? "已完成" : job.status === "completed_with_errors" ? "部分失败" : "处理中"}</span><button class="mini-button" data-action="resume-import" data-job="${job.id}">查看文字</button>${job.status.startsWith("completed") ? `<button class="mini-button delete" data-action="clear-import" data-job="${job.id}">清理</button>` : ""}</div>`).join("") : `<p class="field-hint">暂无历史识别记录。</p>`;
 }
 async function uploadImages(files) {
   if (!files.length) return;
@@ -194,7 +200,11 @@ async function pollImport() {
     const finished = job.items.filter((item) => item.status === "done" || item.status === "error").length;
     $("#import-status").innerHTML = job.status === "completed" || job.status === "completed_with_errors" ? `<b>${finished} / ${job.items.length} 张处理完成</b> · 识别文本可编辑，选择要送给 AI 的页面。` : `<span class="status-dot"></span> 正在识别 ${finished} / ${job.items.length} 张图片…`;
     $("#ocr-items").innerHTML = job.items.map((item, index) => `<article class="ocr-item"><div class="ocr-item-head"><input type="checkbox" class="ocr-select" data-id="${item.id}" ${item.status === "done" ? "checked" : "disabled"}><strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(item.filename)}</strong><span class="ocr-status">${item.status === "done" ? "已识别" : item.status === "error" ? `失败：${escapeHtml(item.error)}` : "识别中"}</span></div><textarea data-ocr-text="${item.id}" ${item.status !== "done" ? "disabled" : ""} placeholder="识别文本完成后显示在这里…">${escapeHtml(item.text)}</textarea></article>`).join("") + (job.items.length ? `<div class="heading-actions"><button class="button secondary" data-action="merge-pages">合并选中页文字</button><button class="button primary" data-action="generate-drafts">让 AI 生成题目与答案 <span>→</span></button></div>` : "");
-    if (job.status === "completed" || job.status === "completed_with_errors") clearInterval(state.importTimer);
+    if (job.status === "completed" || job.status === "completed_with_errors") {
+      clearInterval(state.importTimer);
+      $("#ocr-items").insertAdjacentHTML("beforeend", `<div class="heading-actions" style="margin-top:12px"><button class="button ghost" data-action="clear-import" data-job="${job.id}">清理本机识别文字</button></div>`);
+      await refreshImportHistory(job.bank_id);
+    }
   } catch (error) { clearInterval(state.importTimer); toast(error.message); }
 }
 async function saveOcrEdits() {
@@ -295,6 +305,18 @@ $("#view").addEventListener("click", async (event) => {
       const bank = state.banks.find((item) => item.id === state.bankId); const title = prompt("题库名称", bank?.title || ""); if (title === null) return;
       const description = prompt("题库说明", bank?.description || "") ?? ""; await api(`/api/banks/${state.bankId}`, { method: "PUT", body: JSON.stringify({ title, description }) }); await refreshBanks(); renderBank(state.bankId);
     } else if (action === "import") renderImport(state.bankId);
+    else if (action === "resume-import") {
+      clearInterval(state.importTimer); state.jobId = button.dataset.job; await pollImport();
+      const current = await api(`/api/import-jobs/${state.jobId}`);
+      if (current.status === "queued" || current.status === "processing") state.importTimer = setInterval(pollImport, 1700);
+    } else if (action === "clear-import") {
+      const jobId = button.dataset.job;
+      if (confirm("清理这条记录会删除 SQLite 中保存的 OCR 文字，无法恢复。确定清理吗？")) {
+        await api(`/api/import-jobs/${jobId}`, { method: "DELETE" });
+        if (state.jobId === jobId) { state.jobId = null; $("#import-status").textContent = "识别文字已清理。"; $("#ocr-items").innerHTML = ""; $("#ai-drafts").innerHTML = ""; }
+        await refreshImportHistory(state.bankId); toast("本机识别文字已清理。");
+      }
+    }
     else if (action === "choose-practice") {
       const selected = $$("#view .bank-select:checked").map((input) => Number(input.dataset.id));
       openPracticePicker(selected);
