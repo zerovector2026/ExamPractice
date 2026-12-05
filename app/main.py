@@ -860,6 +860,19 @@ def question_duplicate_signature(payload: dict[str, Any]) -> str:
     return json.dumps([item["kind"], normalize_duplicate(item["stem"]), options], ensure_ascii=False)
 
 
+def estimate_question_count(items: list[sqlite3.Row]) -> int:
+    """Provide a nonzero progress denominator while the first AI response is pending."""
+    heading = re.compile(
+        r"^\s*(?:第\s*\d+\s*(?:問|题|題)|(?:問|问题|問題|Q(?:uestion)?\s*)\s*\d+\s*[.．:：、)]|"
+        r"\d+\s*[.．、)]\s*(?=.*(?:次の|選びなさい|選択|正しい|答えなさい|Which|What|Choose|Select|following))",
+        re.IGNORECASE,
+    )
+    matches = sum(1 for item in items for line in item["text"].splitlines() if heading.search(line))
+    # OCR may omit numbering, so use page count as a temporary floor. The first
+    # AI response replaces this estimate with the actual number of questions.
+    return max(1, matches, len(items))
+
+
 def draft_is_duplicate(conn: sqlite3.Connection, bank_id: int, payload: dict[str, Any], exclude_id: str = "") -> bool:
     candidates = conn.execute("SELECT id,kind,stem,options_json,answers_json FROM questions WHERE bank_id=?", (bank_id,)).fetchall()
     signature = question_duplicate_signature(payload)
@@ -1024,8 +1037,9 @@ async def generate_import_questions(job_id: str, request: Request, background_ta
             raise HTTPException(503, "请先让 root 在管理页配置 AI 地址、模型和 API Key。")
         if job["ai_status"] == "processing":
             raise HTTPException(409, "此导入任务的 AI 处理仍在后台进行。")
-        conn.execute("UPDATE import_jobs SET ai_status='processing',ai_processed=0,ai_total=0,ai_error='',ai_source_item_ids_json=?,updated_at=? WHERE id=?",
-                     (json.dumps(selected), utcnow(), job_id))
+        initial_total = estimate_question_count(items)
+        conn.execute("UPDATE import_jobs SET ai_status='processing',ai_processed=0,ai_total=?,ai_error='',ai_source_item_ids_json=?,updated_at=? WHERE id=?",
+                     (initial_total, json.dumps(selected), utcnow(), job_id))
     background_tasks.add_task(process_ai_generation, job_id)
     return {"status": "processing"}
 
