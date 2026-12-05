@@ -1077,29 +1077,15 @@ def get_ai_status(job_id: str, request: Request) -> dict[str, Any]:
 @app.put("/api/import-drafts/{draft_id}")
 async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "题目内容格式不正确。")
     force_recheck = bool(payload.pop("force_recheck", False))
-    def comparable(value: dict[str, Any]) -> dict[str, Any]:
-        options = value.get("options") if isinstance(value.get("options"), list) else []
-        answers = value.get("answers") if isinstance(value.get("answers"), list) else []
-        normalized_options = []
-        for index, option in enumerate(options):
-            if isinstance(option, dict):
-                key, text = str(option.get("key") or string.ascii_uppercase[index % 26]).strip(), str(option.get("text", "")).strip()
-            else:
-                key, text = string.ascii_uppercase[index % 26], str(option).strip()
-            if text:
-                normalized_options.append({"key": key, "text": text})
-        return {"kind": str(value.get("kind", "single")), "stem": str(value.get("stem", "")).strip(),
-                "options": normalized_options, "answers": [str(answer).strip() for answer in answers if str(answer).strip()],
-                "explanation": str(value.get("explanation", "")).strip(),
-                "source": str(value.get("source", "ocr_ai"))}
-
     with db() as conn:
         row = conn.execute("SELECT d.* FROM import_drafts d JOIN import_jobs j ON j.id=d.job_id WHERE d.id=? AND j.user_id=?", (draft_id, user["id"])).fetchone()
         if not row:
             raise HTTPException(404, "AI 草稿不存在。")
         existing = parse_json(row["question_json"], {})
-        if not force_recheck and comparable(existing) == comparable(payload):
+        if not force_recheck and comparable_draft(existing) == comparable_draft(payload):
             return {"unchanged": True, "draft": public_draft(row)}
         job = conn.execute("SELECT bank_id FROM import_jobs WHERE id=?", (row["job_id"],)).fetchone()
         settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
@@ -1121,11 +1107,11 @@ async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]
     )
     try:
         reviewed = await request_questions(settings, key,
-                                           "Review and solve this edited question JSON:\n" + json.dumps(comparable(payload), ensure_ascii=False),
+                                           "Review and solve this edited question JSON:\n" + json.dumps(comparable_draft(payload), ensure_ascii=False),
                                            system_prompt=review_prompt)
     except Exception as exc:
         raise HTTPException(502, f"AI 重新检查失败：{str(exc)[:900]}") from exc
-    item = reviewed[0] if reviewed else comparable(payload)
+    item = reviewed[0] if reviewed else comparable_draft(payload)
     errors = draft_validation_errors(item) if reviewed else ["AI 未能重新检查这道题，请重试或继续修改。"]
     status = "invalid" if errors else "pending"
     if not errors:
@@ -1133,6 +1119,51 @@ async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]
             if draft_is_duplicate(conn, job["bank_id"], item):
                 status, errors = "duplicate", ["与目标题库中的题目重复。"]
     with db() as conn:
+        conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json=?,status=? WHERE id=?",
+                     (json.dumps(item, ensure_ascii=False), json.dumps(errors, ensure_ascii=False), status, draft_id))
+        updated = conn.execute("SELECT * FROM import_drafts WHERE id=?", (draft_id,)).fetchone()
+    return {"unchanged": False, "draft": public_draft(updated)}
+
+
+def comparable_draft(value: dict[str, Any]) -> dict[str, Any]:
+    options = value.get("options") if isinstance(value.get("options"), list) else []
+    answers = value.get("answers") if isinstance(value.get("answers"), list) else []
+    normalized_options = []
+    for index, option in enumerate(options):
+        if isinstance(option, dict):
+            key, text = str(option.get("key") or string.ascii_uppercase[index % 26]).strip(), str(option.get("text", "")).strip()
+        else:
+            key, text = string.ascii_uppercase[index % 26], str(option).strip()
+        if text:
+            normalized_options.append({"key": key, "text": text})
+    return {"kind": str(value.get("kind", "single")), "stem": str(value.get("stem", "")).strip(),
+            "options": normalized_options, "answers": [str(answer).strip() for answer in answers if str(answer).strip()],
+            "explanation": str(value.get("explanation", "")).strip(),
+            "source": str(value.get("source", "ocr_ai"))}
+
+
+@app.put("/api/import-drafts/{draft_id}/direct")
+async def update_import_draft_directly(draft_id: str, request: Request) -> dict[str, Any]:
+    user, payload = require_user(request), await request.json()
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "题目内容格式不正确。")
+    with db() as conn:
+        row = conn.execute("SELECT d.*,j.bank_id FROM import_drafts d JOIN import_jobs j ON j.id=d.job_id WHERE d.id=? AND j.user_id=?",
+                           (draft_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "AI 草稿不存在。")
+        if comparable_draft(parse_json(row["question_json"], {})) == comparable_draft(payload):
+            return {"unchanged": True, "draft": public_draft(row)}
+        require_bank(conn, row["bank_id"], user["id"])
+        try:
+            item = clean_question(payload)
+            errors: list[str] = []
+            status = "pending"
+            if draft_is_duplicate(conn, row["bank_id"], item):
+                status, errors = "duplicate", ["与目标题库中的题目重复。"]
+        except HTTPException as exc:
+            item = comparable_draft(payload)
+            errors, status = [str(exc.detail)], "invalid"
         conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json=?,status=? WHERE id=?",
                      (json.dumps(item, ensure_ascii=False), json.dumps(errors, ensure_ascii=False), status, draft_id))
         updated = conn.execute("SELECT * FROM import_drafts WHERE id=?", (draft_id,)).fetchone()

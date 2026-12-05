@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null,
-  drafts: [], draftEditIndex: null,
+  drafts: [], draftEditIndex: null, draftEditMode: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
 function escapeHtml(value = "") {
@@ -103,9 +103,10 @@ function questionRow(question) {
   const options = question.options.length ? `<div class="question-options">${question.options.map((option) => `<div><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</div>`).join("")}</div>` : "";
   return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${question.explanation ? `<div class="field-hint">解析：${escapeHtml(question.explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
 }
-function openQuestionEditor(bankId, question = null, draftIndex = null) {
+function openQuestionEditor(bankId, question = null, draftIndex = null, draftMode = null) {
   const form = $("#question-form"); form.reset();
   state.draftEditIndex = draftIndex;
+  state.draftEditMode = draftIndex === null ? null : (draftMode || "ai");
   form.elements.bank_id.value = bankId;
   form.elements.source.value = question?.source || "manual";
   form.elements.source_label.value = question?.source === "ocr_ai" ? "图片识别 + AI 草稿" : "手动录入";
@@ -116,7 +117,7 @@ function openQuestionEditor(bankId, question = null, draftIndex = null) {
   form.elements.answers.value = answersText(question?.answers || []);
   form.elements.explanation.value = question?.explanation || "";
   $("#question-dialog-title").textContent = question ? "编辑题目" : "添加题目";
-  $("#question-save-button").textContent = draftIndex === null ? "保存题目 →" : "保存并让 AI 重新检查 →";
+  $("#question-save-button").textContent = draftIndex === null ? "保存题目 →" : state.draftEditMode === "direct" ? "直接保存（不调用 AI） →" : "保存并让 AI 重新检查 →";
   $("#question-dialog").showModal();
 }
 
@@ -266,7 +267,7 @@ function drawDrafts() {
   container.innerHTML = state.drafts.length ? `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道待处理</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "没有可导入题目"}</button></div><p class="field-hint">格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。</p>${state.drafts.map((draft, index) => {
     const invalid = draft.status === "invalid", duplicate = draft.status === "duplicate";
     const options = Array.isArray(draft.options) && draft.options.length ? `<div class="question-options">${draft.options.map((option, i) => { const value = typeof option === "string" ? { key: String.fromCharCode(65 + i), text: option } : option; return `<div><b>${escapeHtml(value.key || "")}. </b>${escapeHtml(value.text || "")}</div>`; }).join("")}</div>` : "";
-    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
+    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑并 AI 复核</button><button class="mini-button" data-action="direct-edit-draft" data-index="${index}">直接修改</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
   }).join("")}</section>` : "";
 }
 async function saveDraftsBulk() {
@@ -318,21 +319,23 @@ $("#question-form").addEventListener("submit", async (event) => {
     const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
     if (!id && state.draftEditIndex !== null) {
       const saveButton = $("#question-save-button");
-      saveButton.disabled = true; saveButton.textContent = "AI 正在重新检查…";
-      const result = await api(`/api/import-drafts/${state.draftEditIndex}`, { method: "PUT", body: JSON.stringify(payload) });
+      const direct = state.draftEditMode === "direct";
+      saveButton.disabled = true; saveButton.textContent = direct ? "正在直接保存…" : "AI 正在重新检查…";
+      const result = await api(`/api/import-drafts/${state.draftEditIndex}${direct ? "/direct" : ""}`, { method: "PUT", body: JSON.stringify(payload) });
       state.draftEditIndex = null;
+      state.draftEditMode = null;
       $("#question-dialog").close(); await loadAiDrafts(); drawDrafts();
       if (result.unchanged) toast("内容没有变化，题目状态保持不变。");
       else {
         const checked = result.draft;
-        toast(checked.status === "pending" ? "修改内容已由 AI 重新检查，可以导入。" : checked.status === "duplicate" ? "AI 检查后判定为重复题目，已禁止导入。" : `AI 检查未通过：${(checked.errors || []).join("；")}`);
+        toast(checked.status === "pending" ? (direct ? "题目已直接保存并通过格式检查，可加入题库。" : "修改内容已由 AI 重新检查，可以导入。") : checked.status === "duplicate" ? "题目与目标题库重复，已禁止导入。" : `检查未通过：${(checked.errors || []).join("；")}`);
       }
       return;
     }
     await api(id ? `/api/questions/${id}` : `/api/banks/${bankId}/questions`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
     $("#question-dialog").close(); toast("题目已保存。"); renderBank(Number(bankId));
   } catch (error) { toast(error.message); }
-  finally { const saveButton = $("#question-save-button"); if (saveButton) { saveButton.disabled = false; saveButton.textContent = state.draftEditIndex === null ? "保存题目 →" : "保存并让 AI 重新检查 →"; } }
+  finally { const saveButton = $("#question-save-button"); if (saveButton) { saveButton.disabled = false; saveButton.textContent = state.draftEditIndex === null ? "保存题目 →" : state.draftEditMode === "direct" ? "直接保存（不调用 AI） →" : "保存并让 AI 重新检查 →"; } }
 });
 $("#practice-select-form").addEventListener("submit", (event) => {
   event.preventDefault(); const ids = $$("#practice-bank-choices input:checked").map((input) => Number(input.value));
@@ -397,7 +400,9 @@ $("#view").addEventListener("click", async (event) => {
       await api(`/api/import-drafts/${draft.id}/import`, { method: "POST" });
       await loadAiDrafts(); drawDrafts(); toast("题目已加入题库。");
     } else if (action === "edit-draft") {
-      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], state.drafts[index].id);
+      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], state.drafts[index].id, "ai");
+    } else if (action === "direct-edit-draft") {
+      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], state.drafts[index].id, "direct");
     } else if (action === "retry-draft") {
       const draft = state.drafts[Number(button.dataset.index)]; button.disabled = true; button.textContent = "AI 正在重新检查…";
       const result = await api(`/api/import-drafts/${draft.id}`, { method: "PUT", body: JSON.stringify({ ...draft, force_recheck: true }) });
