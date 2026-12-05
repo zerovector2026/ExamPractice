@@ -1,6 +1,6 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null,
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 20,
   drafts: [], draftEditIndex: null, draftEditMode: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
@@ -64,6 +64,39 @@ function showApp(user) {
   $("#nav-admin").classList.toggle("hidden", user.role !== "admin");
   $("#today-label").textContent = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" }).format(new Date());
   renderHome();
+  restoreAiTaskNav().catch((error) => console.warn("AI task status unavailable", error));
+}
+function renderAiTaskNav(result) {
+  const nav = $("#ai-task-nav");
+  if (!nav) return;
+  if (!state.aiJobId || state.aiDismissedJobs.has(state.aiJobId)) { nav.classList.add("hidden"); return; }
+  nav.classList.remove("hidden", "complete", "failed");
+  if (result.status === "processing") $("#ai-task-nav-label").textContent = `AI 处理中（${result.processed}/${result.total}）`;
+  else if (result.status === "completed") { nav.classList.add("complete"); $("#ai-task-nav-label").textContent = `AI 处理完成（${result.total}题）· 点击确认`; }
+  else if (result.status === "error") { nav.classList.add("failed"); $("#ai-task-nav-label").textContent = "AI 处理失败 · 点击查看"; }
+  else nav.classList.add("hidden");
+}
+async function restoreAiTaskNav() {
+  const response = await api("/api/ai-tasks/current"), task = response.task || (response.id ? response : null);
+  if (!task) return;
+  state.aiJobId = task.id;
+  state.backgroundReturn = { bankId: task.bank_id, jobId: task.id, scrollY: 0 };
+  await pollAiJob();
+  if (task.ai_status === "processing") { clearInterval(state.aiTimer); state.aiTimer = setInterval(pollAiJob, 1700); }
+}
+async function openAiTaskFromMenu() {
+  const jobId = state.aiJobId;
+  if (!jobId) return;
+  const status = await api(`/api/import-jobs/${jobId}/ai-status`);
+  if (status.status === "completed" || status.status === "error") {
+    await api(`/api/import-jobs/${jobId}/acknowledge`, { method: "POST" });
+    state.aiDismissedJobs.add(jobId); $("#ai-task-nav").classList.add("hidden");
+  }
+  const job = await api(`/api/import-jobs/${jobId}`), saved = state.backgroundReturn;
+  await renderImport(saved?.bankId || job.bank_id);
+  state.jobId = saved?.jobId || jobId;
+  await pollImport(); await loadAiDrafts(); drawDrafts();
+  requestAnimationFrame(() => window.scrollTo(0, saved?.scrollY || 0));
 }
 function showLogin() {
   $("#app-shell").classList.add("hidden"); $("#login-screen").classList.remove("hidden");
@@ -151,37 +184,53 @@ function openQuestionEditor(bankId, question = null, draftIndex = null, draftMod
 }
 
 function openPracticePicker(defaultIds = []) {
-  refreshBanks().then(() => {
+  Promise.all([refreshBanks(), api("/api/practice/session")]).then(([, saved]) => {
+    state.savedPractice = saved.session;
     const options = state.banks.map((bank) => `<label class="check-row"><input type="checkbox" value="${bank.id}" ${defaultIds.includes(bank.id) ? "checked" : ""}><span>${escapeHtml(bank.title)} <small class="muted">· ${bank.question_count} 道题</small></span></label>`).join("");
     $("#practice-bank-choices").innerHTML = options || emptyState("先创建一个题库", "建立题库后就可以开始刷题。");
+    $("#saved-practice").classList.toggle("hidden", !state.savedPractice);
+    $("#practice-start-button").innerHTML = state.savedPractice ? "重新开始刷题 <span>→</span>" : "进入练习 <span>→</span>";
+    if (state.savedPractice) $("#saved-practice-summary").textContent = `上次练习已出题 ${state.savedPractice.count} 道，可继续当前进度。`;
     $("#practice-select-dialog").showModal();
   }).catch((error) => toast(error.message));
 }
 async function startPractice(bankIds, mode) {
   if (!bankIds.length) { toast("请至少选择一个题库。"); return; }
-  state.session = { bankIds, mode, seen: [], question: null, answered: false, count: 0 };
+  state.session = { bankIds, mode, seen: [], question: null, result: null, answered: false, count: 0 };
   setView("practice", "刷题");
   $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">FOCUSED REVIEW</p><h1>正在准备题目…</h1></div><button class="button ghost" data-action="end-practice">结束练习</button></div><div class="empty-state">正在抽取题目</div></div>`;
   await nextQuestion();
 }
+async function resumePractice() {
+  const response = await api("/api/practice/session"), saved = response.session;
+  if (!saved) { toast("没有可继续的刷题进度。"); return; }
+  state.session = { bankIds: saved.bank_ids, mode: saved.mode, seen: saved.seen, question: saved.question,
+    result: saved.result, answered: Boolean(saved.result), count: saved.count };
+  $("#practice-select-dialog").close(); setView("practice", "刷题");
+  if (!state.session.question) {
+    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">RESUME SESSION</p><h1>正在恢复练习…</h1></div></div></div>`;
+    await nextQuestion();
+  } else renderPracticeQuestion(state.session.result);
+}
 async function nextQuestion() {
   const session = state.session;
-  const result = await api("/api/practice/next", { method: "POST", body: JSON.stringify({ bank_ids: session.bankIds, mode: session.mode, exclude_ids: session.seen }) });
-  session.question = result.question; session.answered = false;
+  const result = await api("/api/practice/next", { method: "POST", body: JSON.stringify({ bank_ids: session.bankIds, mode: session.mode, exclude_ids: session.seen, count: session.count }) });
+  session.question = result.question; session.answered = false; session.result = null;
   if (result.question) session.seen.push(result.question.id);
   session.count += result.question ? 1 : 0;
   renderPracticeQuestion();
 }
 function renderPracticeQuestion(result = null) {
   const session = state.session, q = session.question;
+  session.result = result;
   if (!q) {
-    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">SESSION COMPLETE</p><h1>这轮练习完成。</h1><p>题库里暂时没有题目，可以先添加一些题目再来练习。</p></div></div><button class="button primary" data-action="end-practice">返回总览</button></div>`; return;
+    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">SESSION COMPLETE</p><h1>暂时没有可出的题目。</h1><p>本次已刷 ${session.count} 题，进度已保存。</p></div></div><button class="button primary" data-action="end-practice">返回总览</button></div>`; return;
   }
   const kindLabel = typeName(q.kind);
   const controls = q.kind === "single" || q.kind === "multiple" ? `<div class="practice-options">${q.options.map((option) => `<label class="answer-option"><input type="${q.kind === "single" ? "radio" : "checkbox"}" name="answer-choice" value="${escapeHtml(option.key)}"><span><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</span></label>`).join("")}</div>` : `<label class="practice-answer-input">${q.kind === "fill" ? "填写答案（多个空请按顺序换行填写）" : "输入你的答案"}<textarea id="free-answer" class="practice-input" placeholder="在这里写下答案…"></textarea></label>`;
   const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${result.explanation ? `<p><strong>解析：</strong>${escapeHtml(result.explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
-  $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">本轮第 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><button class="mini-button" data-action="end-practice">结束练习</button></div>
-    <article class="practice-card"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><h2 class="practice-stem">${escapeHtml(q.stem)}</h2>${controls}${answerMarkup}
+  $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">已刷 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><div class="practice-toolbar-actions"><div class="practice-font-controls"><button class="mini-button" data-action="font-down" aria-label="缩小题目字体">A−</button><span>${state.practiceFontSize}</span><button class="mini-button" data-action="font-up" aria-label="放大题目字体">A+</button></div><button class="mini-button" data-action="end-practice">结束练习</button></div></div>
+    <article class="practice-card" style="--practice-font-size:${state.practiceFontSize}px"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><h2 class="practice-stem">${escapeHtml(q.stem)}</h2>${controls}${answerMarkup}
       <div class="practice-footer">${result ? `<span class="field-hint">错题权重会随答对次数逐渐降低。</span>` : `<button class="button ghost" data-action="reveal-answer">显示答案</button><button class="button primary" data-action="submit-answer">提交答案 <span>→</span></button>`}${result ? `<button class="button primary" data-action="next-question">下一题 <span>→</span></button>` : ""}</div></article></div>`;
 }
 async function submitPracticeAnswer() {
@@ -193,12 +242,14 @@ async function submitPracticeAnswer() {
   if (!answer.length) { toast("先填写或选择一个答案。"); return; }
   state.session.answered = true;
   const result = await api("/api/practice/submit", { method: "POST", body: JSON.stringify({ question_id: q.id, answer }) });
+  state.session.result = result;
   renderPracticeQuestion(result);
 }
 async function revealAnswer() {
   const q = state.session.question;
   const answer = await api("/api/practice/reveal", { method: "POST", body: JSON.stringify({ question_id: q.id }) });
-  renderPracticeQuestion({ correct: false, revealed: true, answers: answer.answers, explanation: answer.explanation, stats: q.stats || { wrong_count: 0, correct_streak: 0 } });
+  const result = { ...answer, stats: answer.stats || q.stats || { attempts: 0, wrong_count: 0, correct_streak: 0 } };
+  state.session.result = result; renderPracticeQuestion(result);
 }
 
 async function renderImport(bankId) {
@@ -255,12 +306,11 @@ async function generateDrafts() {
   const ids = await saveOcrEdits();
   if (!ids.length) { toast("至少选择一个已识别页面。"); return; }
   state.aiJobId = state.jobId;
+  state.backgroundReturn = { bankId: state.bankId, jobId: state.jobId, scrollY: window.scrollY };
   const button = $("[data-action='generate-drafts']");
   if (button) { button.disabled = true; button.textContent = `让 AI 生成题目与答案（0/${ids.length}）`; }
   try {
     await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
-    const floater = $("#ai-background"); floater.classList.remove("hidden", "complete", "failed");
-    floater.innerHTML = `AI 正在启动（0/${ids.length}）<small>点击返回导入页</small>`;
     clearInterval(state.aiTimer); await pollAiJob(); state.aiTimer = setInterval(pollAiJob, 1700);
   } catch (error) {
     if (button) { button.disabled = false; button.textContent = "让 AI 生成题目与答案 →"; }
@@ -279,14 +329,13 @@ async function pollAiJob() {
       activeButton.innerHTML = `让 AI 生成题目与答案（${progress}）`;
       if (result.drafts.length || result.status === "completed" || result.status === "error") drawDrafts();
     }
-    const floater = $("#ai-background");
-    if (result.status === "processing") { floater.classList.remove("hidden", "complete", "failed"); floater.innerHTML = `AI 正在处理 ${progress} <small>点击返回导入页</small>`; }
+    renderAiTaskNav(result);
+    if (result.status === "processing") { /* status remains in the sidebar while the task runs */ }
     else if (result.status === "completed" || result.status === "error") {
-      clearInterval(state.aiTimer); floater.classList.remove("hidden"); floater.classList.add(result.status === "completed" ? "complete" : "failed");
-      floater.innerHTML = result.status === "completed" ? `AI 处理已完成 ✓ <small>点击查看剩余题目</small>` : `AI 处理失败 <small>${escapeHtml(result.error || "点击查看")}</small>`;
+      clearInterval(state.aiTimer);
       if (result.status === "error") toast(result.error || "AI 处理失败。");
       if (state.view === "import" && state.jobId === jobId) drawDrafts();
-    } else floater.classList.remove("hidden");
+    }
   } catch (error) { clearInterval(state.aiTimer); toast(error.message); }
 }
 function drawDrafts() {
@@ -371,6 +420,7 @@ $("#practice-select-form").addEventListener("submit", (event) => {
   event.preventDefault(); const ids = $$("#practice-bank-choices input:checked").map((input) => Number(input.value));
   const mode = new FormData(event.currentTarget).get("mode"); $("#practice-select-dialog").close(); startPractice(ids, mode).catch((error) => toast(error.message));
 });
+$("#resume-practice").addEventListener("click", () => resumePractice().catch((error) => toast(error.message)));
 $("#view").addEventListener("change", async (event) => {
   if (event.target.id !== "image-files") return;
   const files = [...event.target.files]; event.target.value = "";
@@ -418,6 +468,10 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "reveal-answer") await revealAnswer();
     else if (action === "next-question") await nextQuestion();
     else if (action === "end-practice") renderHome();
+    else if (action === "font-up" || action === "font-down") {
+      state.practiceFontSize = Math.max(14, Math.min(34, state.practiceFontSize + (action === "font-up" ? 2 : -2)));
+      renderPracticeQuestion(state.session.result);
+    }
     else if (action === "generate-drafts") await generateDrafts();
     else if (action === "background-ai") {
       state.backgroundReturn = { bankId: state.bankId, jobId: state.jobId, scrollY: window.scrollY };
@@ -457,17 +511,7 @@ $("#view").addEventListener("submit", async (event) => {
 $("#top-new-bank").addEventListener("click", openBankDialog);
 $("#error-prev").addEventListener("click", () => navigateErrorDraft(-1));
 $("#error-next").addEventListener("click", () => navigateErrorDraft(1));
-$("#ai-background").addEventListener("click", () => {
-  if (state.aiJobId) {
-    const jobId = state.aiJobId, saved = state.backgroundReturn;
-    api(`/api/import-jobs/${jobId}`).then(async (job) => {
-      await renderImport(saved?.bankId || job.bank_id);
-      state.jobId = saved?.jobId || jobId;
-      await pollImport(); await loadAiDrafts(); drawDrafts();
-      requestAnimationFrame(() => window.scrollTo(0, saved?.scrollY || 0));
-    }).catch((error) => toast(error.message));
-  }
-});
+$("#ai-task-nav").addEventListener("click", () => openAiTaskFromMenu().catch((error) => toast(error.message)));
 $("#menu-toggle").addEventListener("click", () => {
   const sidebar = $("#sidebar");
   if (window.matchMedia("(max-width: 760px)").matches) {

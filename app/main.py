@@ -111,6 +111,16 @@ def init_db() -> None:
                 last_attempt_at TEXT,
                 PRIMARY KEY(user_id, question_id)
             );
+            CREATE TABLE IF NOT EXISTS practice_sessions (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                bank_ids_json TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'random',
+                seen_json TEXT NOT NULL DEFAULT '[]',
+                current_question_id INTEGER,
+                current_result_json TEXT NOT NULL DEFAULT '',
+                question_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS ai_settings (
                 id INTEGER PRIMARY KEY CHECK(id = 1),
                 base_url TEXT NOT NULL,
@@ -129,7 +139,8 @@ def init_db() -> None:
                 ai_processed INTEGER NOT NULL DEFAULT 0,
                 ai_total INTEGER NOT NULL DEFAULT 0,
                 ai_error TEXT NOT NULL DEFAULT '',
-                ai_source_item_ids_json TEXT NOT NULL DEFAULT '[]'
+                ai_source_item_ids_json TEXT NOT NULL DEFAULT '[]',
+                ai_acknowledged INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS import_items (
                 id TEXT PRIMARY KEY,
@@ -160,7 +171,8 @@ def init_db() -> None:
                                  ("ai_processed", "INTEGER NOT NULL DEFAULT 0"),
                                  ("ai_total", "INTEGER NOT NULL DEFAULT 0"),
                                  ("ai_error", "TEXT NOT NULL DEFAULT ''"),
-                                 ("ai_source_item_ids_json", "TEXT NOT NULL DEFAULT '[]'")):
+                                 ("ai_source_item_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+                                 ("ai_acknowledged", "INTEGER NOT NULL DEFAULT 0")):
             if name not in job_columns:
                 conn.execute(f"ALTER TABLE import_jobs ADD COLUMN {name} {definition}")
         root = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()
@@ -573,7 +585,8 @@ async def practice_next(request: Request) -> dict[str, Any]:
     with db() as conn:
         owned = conn.execute(f"SELECT id FROM banks WHERE user_id=? AND id IN ({','.join('?' for _ in bank_ids)})",
                              [user["id"], *bank_ids]).fetchall()
-        safe_ids = [row[0] for row in owned]
+        owned_ids = {row[0] for row in owned}
+        safe_ids = list(dict.fromkeys(value for value in bank_ids if value in owned_ids))
         if not safe_ids:
             raise HTTPException(404, "所选题库不存在。")
         query = f"SELECT q.* FROM questions q WHERE q.bank_id IN ({','.join('?' for _ in safe_ids)})"
@@ -586,6 +599,10 @@ async def practice_next(request: Request) -> dict[str, Any]:
         if not rows and excluded:
             rows = conn.execute(f"SELECT * FROM questions WHERE bank_id IN ({','.join('?' for _ in safe_ids)}) ORDER BY id", safe_ids).fetchall()
         if not rows:
+            count = max(0, int(payload.get("count", 0)))
+            conn.execute("INSERT INTO practice_sessions(user_id,bank_ids_json,mode,seen_json,current_question_id,current_result_json,question_count,updated_at) VALUES(?,?,?,?,NULL,'',?,?) "
+                         "ON CONFLICT(user_id) DO UPDATE SET bank_ids_json=excluded.bank_ids_json,mode=excluded.mode,seen_json=excluded.seen_json,current_question_id=NULL,current_result_json='',question_count=excluded.question_count,updated_at=excluded.updated_at",
+                         (user["id"], json.dumps(safe_ids), mode, json.dumps(excluded), count, utcnow()))
             return {"question": None}
         if mode == "sequential":
             selected = rows[0]
@@ -607,7 +624,40 @@ async def practice_next(request: Request) -> dict[str, Any]:
         state = conn.execute("SELECT attempts,wrong_count,correct_streak FROM attempts WHERE user_id=? AND question_id=?",
                              (user["id"], selected["id"])).fetchone()
         result["stats"] = dict(state) if state else {"attempts": 0, "wrong_count": 0, "correct_streak": 0}
+        seen = list(dict.fromkeys([*excluded, selected["id"]]))
+        count = max(0, int(payload.get("count", 0))) + 1
+        conn.execute("INSERT INTO practice_sessions(user_id,bank_ids_json,mode,seen_json,current_question_id,current_result_json,question_count,updated_at) VALUES(?,?,?,?,?,'',?,?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET bank_ids_json=excluded.bank_ids_json,mode=excluded.mode,seen_json=excluded.seen_json,current_question_id=excluded.current_question_id,current_result_json='',question_count=excluded.question_count,updated_at=excluded.updated_at",
+                     (user["id"], json.dumps(safe_ids), mode, json.dumps(seen), selected["id"], count, utcnow()))
     return {"question": result}
+
+
+@app.get("/api/practice/session")
+def get_practice_session(request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    with db() as conn:
+        saved = conn.execute("SELECT * FROM practice_sessions WHERE user_id=?", (user["id"],)).fetchone()
+        if not saved:
+            return {"session": None}
+        bank_ids = parse_json(saved["bank_ids_json"], [])
+        marks = ",".join("?" for _ in bank_ids)
+        owned = conn.execute(f"SELECT id FROM banks WHERE user_id=? AND id IN ({marks})", [user["id"], *bank_ids]).fetchall() if bank_ids else []
+        valid_ids = {row["id"] for row in owned}
+        safe_ids = [int(value) for value in bank_ids if int(value) in valid_ids]
+        if not safe_ids:
+            return {"session": None}
+        question = None
+        if saved["current_question_id"]:
+            row = conn.execute("SELECT q.* FROM questions q JOIN banks b ON b.id=q.bank_id WHERE q.id=? AND b.user_id=? AND q.bank_id IN ({})".format(",".join("?" for _ in safe_ids)),
+                               [saved["current_question_id"], user["id"], *safe_ids]).fetchone()
+            if row:
+                question = question_public(row, False)
+                question["bank_title"] = conn.execute("SELECT title FROM banks WHERE id=?", (row["bank_id"],)).fetchone()["title"]
+                stats = conn.execute("SELECT attempts,wrong_count,correct_streak FROM attempts WHERE user_id=? AND question_id=?", (user["id"], row["id"])).fetchone()
+                question["stats"] = dict(stats) if stats else {"attempts": 0, "wrong_count": 0, "correct_streak": 0}
+        return {"session": {"bank_ids": safe_ids, "mode": saved["mode"], "seen": parse_json(saved["seen_json"], []),
+                             "count": saved["question_count"], "question": question,
+                             "result": parse_json(saved["current_result_json"], None) if saved["current_result_json"] else None}}
 
 
 @app.post("/api/practice/submit")
@@ -629,8 +679,11 @@ async def practice_submit(request: Request) -> dict[str, Any]:
         streak = ((existing["correct_streak"] if existing else 0) + 1) if correct else 0
         conn.execute("INSERT INTO attempts(user_id,question_id,attempts,correct_count,wrong_count,correct_streak,last_attempt_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,correct_count=excluded.correct_count,wrong_count=excluded.wrong_count,correct_streak=excluded.correct_streak,last_attempt_at=excluded.last_attempt_at",
                      (user["id"], question_id, attempts, correct_count, wrong_count, streak, utcnow()))
-    return {"correct": correct, "answers": expected, "explanation": row["explanation"],
-            "stats": {"attempts": attempts, "wrong_count": wrong_count, "correct_streak": streak}}
+        result = {"correct": correct, "answers": expected, "explanation": row["explanation"],
+                  "stats": {"attempts": attempts, "wrong_count": wrong_count, "correct_streak": streak}}
+        conn.execute("UPDATE practice_sessions SET current_result_json=?,updated_at=? WHERE user_id=? AND current_question_id=?",
+                     (json.dumps(result, ensure_ascii=False), utcnow(), user["id"], question_id))
+    return result
 
 
 @app.post("/api/practice/reveal")
@@ -639,9 +692,17 @@ async def practice_reveal(request: Request) -> dict[str, Any]:
     with db() as conn:
         row = conn.execute("SELECT q.* FROM questions q JOIN banks b ON b.id=q.bank_id WHERE q.id=? AND b.user_id=?",
                            (int(payload.get("question_id", 0)), user["id"])).fetchone()
+        if row:
+            stats = conn.execute("SELECT attempts,wrong_count,correct_streak FROM attempts WHERE user_id=? AND question_id=?",
+                                 (user["id"], row["id"])).fetchone()
+            result = {"correct": False, "revealed": True, "answers": parse_json(row["answers_json"], []),
+                      "explanation": row["explanation"],
+                      "stats": dict(stats) if stats else {"attempts": 0, "wrong_count": 0, "correct_streak": 0}}
+            conn.execute("UPDATE practice_sessions SET current_result_json=?,updated_at=? WHERE user_id=? AND current_question_id=?",
+                         (json.dumps(result, ensure_ascii=False), utcnow(), user["id"], row["id"]))
     if not row:
         raise HTTPException(404, "题目不存在。")
-    return {"answers": parse_json(row["answers_json"], []), "explanation": row["explanation"]}
+    return result
 
 
 @app.get("/api/admin/users")
@@ -1051,7 +1112,7 @@ async def generate_import_questions(job_id: str, request: Request, background_ta
         if job["ai_status"] == "processing":
             raise HTTPException(409, "此导入任务的 AI 处理仍在后台进行。")
         initial_total = estimate_question_count(items)
-        conn.execute("UPDATE import_jobs SET ai_status='processing',ai_processed=0,ai_total=?,ai_error='',ai_source_item_ids_json=?,updated_at=? WHERE id=?",
+        conn.execute("UPDATE import_jobs SET ai_status='processing',ai_processed=0,ai_total=?,ai_error='',ai_acknowledged=0,ai_source_item_ids_json=?,updated_at=? WHERE id=?",
                      (initial_total, json.dumps(selected), utcnow(), job_id))
     background_tasks.add_task(process_ai_generation, job_id)
     return {"status": "processing"}
@@ -1072,6 +1133,32 @@ def get_ai_status(job_id: str, request: Request) -> dict[str, Any]:
         drafts = conn.execute("SELECT * FROM import_drafts WHERE job_id=? AND status!='imported' ORDER BY sort_order", (job_id,)).fetchall()
     return {"status": job["ai_status"], "processed": job["ai_processed"], "total": job["ai_total"],
             "error": job["ai_error"], "drafts": [public_draft(row) for row in drafts]}
+
+
+@app.get("/api/ai-tasks/current")
+def get_current_ai_task(request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id,bank_id,ai_status,ai_processed,ai_total,ai_error FROM import_jobs "
+            "WHERE user_id=? AND ai_status IN ('processing','completed','error') AND ai_acknowledged=0 "
+            "ORDER BY CASE WHEN ai_status='processing' THEN 0 ELSE 1 END,updated_at DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+    return dict(row) if row else {"task": None}
+
+
+@app.post("/api/import-jobs/{job_id}/acknowledge")
+def acknowledge_ai_task(job_id: str, request: Request) -> dict[str, bool]:
+    user = require_user(request)
+    with db() as conn:
+        row = conn.execute("SELECT id,ai_status FROM import_jobs WHERE id=? AND user_id=?", (job_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "AI 导入任务不存在。")
+        if row["ai_status"] not in {"completed", "error"}:
+            raise HTTPException(409, "任务尚未完成，不能确认。")
+        conn.execute("UPDATE import_jobs SET ai_acknowledged=1,updated_at=? WHERE id=?", (utcnow(), job_id))
+    return {"ok": True}
 
 
 @app.put("/api/import-drafts/{draft_id}")
