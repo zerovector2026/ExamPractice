@@ -17,3 +17,4 @@
 .button.secondary{background:#dce6e3;color:#243a36;border:1px solid #c4d2ce}.button.secondary:hover{background:#cbd9d5;color:#18312c}.button.secondary:focus-visible{outline:3px solid #7da99e;outline-offset:2px}
 .practice-card .answer-option,.practice-card .practice-input{font-size:var(--practice-font-size,12px)}
 .practice-card .practice-stem,.practice-card .answer-option,.practice-card .answer-option span,.practice-card .practice-input{font-size:var(--practice-font-size,12px)!important}
+.question-code-block{overflow-x:auto;margin:12px 0;padding:14px 16px;border:1px solid #cbd8d5;border-left:4px solid #43867b;border-radius:10px;background:#eaf1ef;color:#233b37;font:500 .95em/1.7 Consolas,"Cascadia Code","SFMono-Regular",monospace;white-space:pre}.question-code-block code,.question-inline-code{font-family:Consolas,"Cascadia Code","SFMono-Regular",monospace}.question-inline-code{padding:1px 5px;border-radius:5px;background:#e4eeeb;color:#175c52;font-size:.95em}

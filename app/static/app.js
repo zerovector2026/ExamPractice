@@ -7,6 +7,15 @@ const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
+function formatQuestionStem(value = "") {
+  const parts = String(value).split(/(```[\s\S]*?```)/g);
+  return parts.map((part) => {
+    const block = part.match(/^```(?:[\w+#.-]+)?\s*\r?\n?([\s\S]*?)```$/);
+    if (block) return `<pre class="question-code-block"><code>${escapeHtml(block[1].replace(/\r?\n$/, ""))}</code></pre>`;
+    return part.split(/(`[^`\n]+`)/g).map((fragment) => fragment.startsWith("`") && fragment.endsWith("`")
+      ? `<code class="question-inline-code">${escapeHtml(fragment.slice(1, -1))}</code>` : escapeHtml(fragment)).join("");
+  }).join("");
+}
 function toast(message) {
   const el = $("#toast"); el.textContent = message; el.classList.add("show");
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 3000);
@@ -230,7 +239,7 @@ function renderPracticeQuestion(result = null) {
   const controls = q.kind === "single" || q.kind === "multiple" ? `<div class="practice-options">${q.options.map((option) => `<label class="answer-option"><input type="${q.kind === "single" ? "radio" : "checkbox"}" name="answer-choice" value="${escapeHtml(option.key)}"><span><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</span></label>`).join("")}</div>` : `<label class="practice-answer-input">${q.kind === "fill" ? "填写答案（多个空请按顺序换行填写）" : "输入你的答案"}<textarea id="free-answer" class="practice-input" placeholder="在这里写下答案…"></textarea></label>`;
   const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${result.explanation ? `<p><strong>解析：</strong>${escapeHtml(result.explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
   $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">已刷 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><div class="practice-toolbar-actions"><div class="practice-font-controls"><button class="mini-button" data-action="font-down" aria-label="缩小题目字体">A−</button><span>${state.practiceFontSize}</span><button class="mini-button" data-action="font-up" aria-label="放大题目字体">A+</button></div><button class="mini-button" data-action="end-practice">结束练习</button></div></div>
-    <article class="practice-card" style="--practice-font-size:${state.practiceFontSize}px"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><h2 class="practice-stem">${escapeHtml(q.stem)}</h2>${controls}${answerMarkup}
+    <article class="practice-card" style="--practice-font-size:${state.practiceFontSize}px"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><h2 class="practice-stem">${formatQuestionStem(q.stem)}</h2>${controls}${answerMarkup}
       <div class="practice-footer">${result ? `<span class="field-hint">错题权重会随答对次数逐渐降低。</span>` : `<button class="button ghost" data-action="reveal-answer">显示答案</button><button class="button primary" data-action="submit-answer">提交答案 <span>→</span></button>`}${result ? `<button class="button primary" data-action="next-question">下一题 <span>→</span></button>` : ""}</div></article></div>`;
 }
 async function submitPracticeAnswer() {
