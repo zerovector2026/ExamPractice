@@ -12,8 +12,28 @@ function formatQuestionStem(value = "") {
   return parts.map((part) => {
     const block = part.match(/^```(?:[\w+#.-]+)?\s*\r?\n?([\s\S]*?)```$/);
     if (block) return `<pre class="question-code-block"><code>${escapeHtml(block[1].replace(/\r?\n$/, ""))}</code></pre>`;
-    return part.split(/(`[^`\n]+`)/g).map((fragment) => fragment.startsWith("`") && fragment.endsWith("`")
+    const lines = part.split("\n"), output = [];
+    const codeLine = (line) => {
+      const text = line.replace(/^\s*(?:(?:\d+|[A-Z])[.)、]\s*)?/, "").trim();
+      return /^(?:public|private|protected|static|class|interface|package|import|return|if\s*\(|for\s*\(|while\s*\(|try\b|catch\s*\(|finally\b|new\b|@Override\b|System\.|(?:int|boolean|String|void|var)\s+\w|[{}]\s*$)/.test(text)
+        || /^(?:\w+[.)]?\s*)?(?:[\w.]+\s*=|[\w.]+\([^;]*\);|(?:cnt|count|i|j)\+\+;|[{}])/.test(text);
+    };
+    const inline = (text) => text.split(/(`[^`\n]+`)/g).map((fragment) => fragment.startsWith("`") && fragment.endsWith("`")
       ? `<code class="question-inline-code">${escapeHtml(fragment.slice(1, -1))}</code>` : escapeHtml(fragment)).join("");
+    for (let i = 0; i < lines.length;) {
+      if (!codeLine(lines[i])) { output.push(inline(lines[i])); i++; continue; }
+      let end = i, codeCount = 0;
+      while (end < lines.length) {
+        if (codeLine(lines[end])) { codeCount++; end++; continue; }
+        if (!lines[end].trim() && end + 1 < lines.length && codeLine(lines[end + 1])) { end++; continue; }
+        break;
+      }
+      if (codeCount >= 2 || /^(?:System\.|(?:public|private|protected)\s+(?:class|interface)\b)/.test(lines[i].trim())) {
+        output.push(`<pre class="question-code-block"><code>${escapeHtml(lines.slice(i, end).join("\n"))}</code></pre>`);
+      } else output.push(inline(lines[i]));
+      i = end;
+    }
+    return output.join("\n");
   }).join("");
 }
 function toast(message) {
