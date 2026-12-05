@@ -693,11 +693,17 @@ async def practice_reveal(request: Request) -> dict[str, Any]:
         row = conn.execute("SELECT q.* FROM questions q JOIN banks b ON b.id=q.bank_id WHERE q.id=? AND b.user_id=?",
                            (int(payload.get("question_id", 0)), user["id"])).fetchone()
         if row:
-            stats = conn.execute("SELECT attempts,wrong_count,correct_streak FROM attempts WHERE user_id=? AND question_id=?",
+            stats = conn.execute("SELECT attempts,correct_count,wrong_count,correct_streak FROM attempts WHERE user_id=? AND question_id=?",
                                  (user["id"], row["id"])).fetchone()
+            attempts = (stats["attempts"] if stats else 0) + 1
+            wrong_count = (stats["wrong_count"] if stats else 0) + 1
+            conn.execute("INSERT INTO attempts(user_id,question_id,attempts,correct_count,wrong_count,correct_streak,last_attempt_at) VALUES(?,?,?,?,?,0,?) "
+                         "ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,wrong_count=excluded.wrong_count,correct_streak=0,last_attempt_at=excluded.last_attempt_at",
+                         (user["id"], row["id"], attempts, stats["correct_count"] if stats else 0,
+                          wrong_count, utcnow()))
             result = {"correct": False, "revealed": True, "answers": parse_json(row["answers_json"], []),
                       "explanation": row["explanation"],
-                      "stats": dict(stats) if stats else {"attempts": 0, "wrong_count": 0, "correct_streak": 0}}
+                      "stats": {"attempts": attempts, "wrong_count": wrong_count, "correct_streak": 0}}
             conn.execute("UPDATE practice_sessions SET current_result_json=?,updated_at=? WHERE user_id=? AND current_question_id=?",
                          (json.dumps(result, ensure_ascii=False), utcnow(), user["id"], row["id"]))
     if not row:
