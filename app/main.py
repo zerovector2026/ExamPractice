@@ -913,8 +913,18 @@ async def request_questions(settings: sqlite3.Row, key: str, text: str,
         raise RuntimeError(f"AI 接口返回 {response.status_code}: {response.text[:900]}")
     try:
         data = json.loads(strip_fence(response.json()["choices"][0]["message"]["content"]))
-        questions = data.get("questions", []) if isinstance(data, dict) else []
-        return [item for item in questions if isinstance(item, dict)] if isinstance(questions, list) else []
+        if not isinstance(data, dict):
+            return []
+        questions = data.get("questions")
+        if isinstance(questions, list):
+            return [item for item in questions if isinstance(item, dict)]
+        if isinstance(data.get("question"), dict):
+            return [data["question"]]
+        # Some compatible models return the single requested item at the root
+        # even when the prompt asks for a questions wrapper.
+        if "kind" in data or "stem" in data:
+            return [data]
+        return []
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"无法解析 AI 返回内容：{exc}") from exc
 
@@ -1103,7 +1113,10 @@ async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]
         "options and supplied answer are complete and mutually consistent. For a single-choice item, return exactly one "
         "correct option key; for multiple choice, return every correct key. Preserve the user's stem and options unless "
         "they are clearly malformed; never invent missing source facts. Return one normalized item in the required JSON "
-        "schema, set needs_review=true when the question cannot be verified, and explain any correction in explanation."
+        "schema, set needs_review=true when the question cannot be verified, and explain any correction in explanation. "
+        "Output exactly one JSON object in this shape: {\"questions\":[{\"kind\":\"single|multiple|fill|short\","
+        "\"stem\":\"...\",\"options\":[{\"key\":\"A\",\"text\":\"...\"}],\"answers\":[\"...\"],"
+        "\"explanation\":\"...\",\"needs_review\":false,\"review_note\":\"\"}]}. Do not return a bare item."
     )
     try:
         reviewed = await request_questions(settings, key,
