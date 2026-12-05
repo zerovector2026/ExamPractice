@@ -22,9 +22,38 @@ async function api(url, options = {}) {
 }
 function setView(name, title) {
   state.view = name;
+  updateErrorNavigator();
   $$(".nav-item[data-view]").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
   if (title) $("#page-title").textContent = title;
   $("#sidebar").classList.remove("open"); $(".mobile-overlay")?.classList.remove("show");
+}
+function updateErrorNavigator() {
+  const navigator = $("#error-navigator");
+  if (!navigator) return;
+  const visible = Boolean(state.user) && state.view === "import" && state.drafts.some((draft) => draft.status === "invalid");
+  navigator.classList.toggle("hidden", !visible);
+}
+function navigateErrorDraft(direction) {
+  const cards = $$("#ai-drafts .draft-card.draft-invalid");
+  if (!cards.length) { updateErrorNavigator(); return; }
+  const visible = cards.filter((card) => {
+    const rect = card.getBoundingClientRect();
+    return rect.bottom > 110 && rect.top < window.innerHeight - 110;
+  });
+  let target = null;
+  if (direction > 0) {
+    if (visible.length) {
+      const lastVisible = cards.indexOf(visible[visible.length - 1]);
+      target = cards.slice(lastVisible + 1)[0] || null;
+    } else target = cards.find((card) => card.getBoundingClientRect().top >= window.innerHeight / 2) || null;
+  } else {
+    if (visible.length) {
+      const firstVisible = cards.indexOf(visible[0]);
+      target = cards[firstVisible - 1] || null;
+    } else target = [...cards].reverse().find((card) => card.getBoundingClientRect().bottom <= window.innerHeight / 2) || null;
+  }
+  if (!target) { toast(direction > 0 ? "已经是最后一道报错题。" : "已经是第一道报错题。"); return; }
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 function showApp(user) {
   state.user = user;
@@ -269,6 +298,7 @@ function drawDrafts() {
     const options = Array.isArray(draft.options) && draft.options.length ? `<div class="question-options">${draft.options.map((option, i) => { const value = typeof option === "string" ? { key: String.fromCharCode(65 + i), text: option } : option; return `<div><b>${escapeHtml(value.key || "")}. </b>${escapeHtml(value.text || "")}</div>`; }).join("")}</div>` : "";
     return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑并 AI 复核</button><button class="mini-button" data-action="direct-edit-draft" data-index="${index}">直接修改</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
   }).join("")}</section>` : "";
+  updateErrorNavigator();
 }
 async function saveDraftsBulk() {
   const pending = state.drafts.filter((draft) => draft.status === "pending");
@@ -425,6 +455,8 @@ $("#view").addEventListener("submit", async (event) => {
   }
 });
 $("#top-new-bank").addEventListener("click", openBankDialog);
+$("#error-prev").addEventListener("click", () => navigateErrorDraft(-1));
+$("#error-next").addEventListener("click", () => navigateErrorDraft(1));
 $("#ai-background").addEventListener("click", () => {
   if (state.aiJobId) {
     const jobId = state.aiJobId, saved = state.backgroundReturn;
