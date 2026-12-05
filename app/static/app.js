@@ -1,11 +1,25 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 12,
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 12, explanationLanguage: "zh", explanationTimer: null,
   drafts: [], draftEditIndex: null, draftEditMode: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function localizedExplanation(item) {
+  return item?.explanations?.[state.explanationLanguage] || item?.explanation || "";
+}
+const explanationLanguageNames = { zh: "中文", ja: "日本語", en: "English" };
+async function setExplanationLanguage(language) {
+  const next = { zh: "ja", ja: "en", en: "zh" }[language] || "zh";
+  state.explanationLanguage = next;
+  state.user.explanation_language = next;
+  $("#language-toggle").textContent = `解析：${explanationLanguageNames[next]}`;
+  try { await api("/api/me/preferences", { method: "PUT", body: JSON.stringify({ explanation_language: next }) }); }
+  catch (error) { toast(error.message); }
+  if (state.view === "practice" && state.session.question) renderPracticeQuestion(state.session.result);
+  else if (state.view === "bank" && state.bankId) renderBank(state.bankId, $("#question-search")?.value || "");
 }
 function formatQuestionStem(value = "") {
   const parts = String(value).split(/(```[\s\S]*?```)/g);
@@ -86,6 +100,8 @@ function navigateErrorDraft(direction) {
 }
 function showApp(user) {
   state.user = user;
+  state.explanationLanguage = user.explanation_language || "zh";
+  $("#language-toggle").textContent = `解析：${explanationLanguageNames[state.explanationLanguage] || "中文"}`;
   $("#login-screen").classList.add("hidden"); $("#app-shell").classList.remove("hidden");
   $("#profile-name").textContent = user.username;
   $("#profile-role").textContent = user.role === "admin" ? "root 管理员" : "学习成员";
@@ -192,7 +208,8 @@ async function renderBank(bankId, searchTerm = "") {
 }
 function questionRow(question) {
   const options = question.options.length ? `<div class="question-options">${question.options.map((option) => `<div><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</div>`).join("")}</div>` : "";
-  return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${question.explanation ? `<div class="field-hint">解析：${escapeHtml(question.explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
+  const explanation = localizedExplanation(question);
+  return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${explanation ? `<div class="field-hint">解析：${escapeHtml(explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
 }
 function openQuestionEditor(bankId, question = null, draftIndex = null, draftMode = null) {
   const form = $("#question-form"); form.reset();
@@ -206,7 +223,10 @@ function openQuestionEditor(bankId, question = null, draftIndex = null, draftMod
   form.elements.stem.value = question?.stem || "";
   form.elements.options.value = optionsText(question?.options || []);
   form.elements.answers.value = answersText(question?.answers || []);
-  form.elements.explanation.value = question?.explanation || "";
+  const translations = question?.explanations || {};
+  form.elements.explanation_zh.value = translations.zh || question?.explanation || "";
+  form.elements.explanation_ja.value = translations.ja || "";
+  form.elements.explanation_en.value = translations.en || "";
   $("#question-dialog-title").textContent = question ? "编辑题目" : "添加题目";
   $("#question-save-button").textContent = draftIndex === null ? "保存题目 →" : state.draftEditMode === "direct" ? "直接保存（不调用 AI） →" : "保存并让 AI 重新检查 →";
   $("#question-dialog").showModal();
@@ -257,7 +277,8 @@ function renderPracticeQuestion(result = null) {
   }
   const kindLabel = typeName(q.kind);
   const controls = q.kind === "single" || q.kind === "multiple" ? `<div class="practice-options">${q.options.map((option) => `<label class="answer-option"><input type="${q.kind === "single" ? "radio" : "checkbox"}" name="answer-choice" value="${escapeHtml(option.key)}"><span><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</span></label>`).join("")}</div>` : `<label class="practice-answer-input">${q.kind === "fill" ? "填写答案（多个空请按顺序换行填写）" : "输入你的答案"}<textarea id="free-answer" class="practice-input" placeholder="在这里写下答案…"></textarea></label>`;
-  const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${result.explanation ? `<p><strong>解析：</strong>${escapeHtml(result.explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
+  const explanation = localizedExplanation(result);
+  const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${explanation ? `<p><strong>解析：</strong>${escapeHtml(explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
   $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">已刷 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><div class="practice-toolbar-actions"><div class="practice-font-controls"><button class="mini-button" data-action="font-down" aria-label="缩小题目字体">A−</button><span>${state.practiceFontSize}</span><button class="mini-button" data-action="font-up" aria-label="放大题目字体">A+</button></div><button class="mini-button" data-action="end-practice">结束练习</button></div></div>
     <article class="practice-card" style="--practice-font-size:${state.practiceFontSize}px"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><div class="question-stem-panel"><div class="practice-stem">${formatQuestionStem(q.stem)}</div></div>${controls}${answerMarkup}
       <div class="practice-footer">${result ? `<span class="field-hint">错题权重会随答对次数逐渐降低。</span>` : `<button class="button ghost" data-action="reveal-answer">显示答案</button><button class="button primary" data-action="submit-answer">提交答案 <span>→</span></button>`}${result ? `<button class="button primary" data-action="next-question">下一题 <span>→</span></button>` : ""}</div></article></div>`;
@@ -374,7 +395,7 @@ function drawDrafts() {
   container.innerHTML = state.drafts.length ? `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道待处理</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "没有可导入题目"}</button></div><p class="field-hint">格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。</p>${state.drafts.map((draft, index) => {
     const invalid = draft.status === "invalid", duplicate = draft.status === "duplicate";
     const options = Array.isArray(draft.options) && draft.options.length ? `<div class="question-options">${draft.options.map((option, i) => { const value = typeof option === "string" ? { key: String.fromCharCode(65 + i), text: option } : option; return `<div><b>${escapeHtml(value.key || "")}. </b>${escapeHtml(value.text || "")}</div>`; }).join("")}</div>` : "";
-    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑并 AI 复核</button><button class="mini-button" data-action="direct-edit-draft" data-index="${index}">直接修改</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
+    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div>${localizedExplanation(draft) ? `<div class="field-hint">解析：${escapeHtml(localizedExplanation(draft))}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑并 AI 复核</button><button class="mini-button" data-action="direct-edit-draft" data-index="${index}">直接修改</button>${invalid ? `<button class="mini-button" data-action="retry-draft" data-index="${index}">重新让 AI 检查</button>` : ""}<button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
   }).join("")}</section>` : "";
   updateErrorNavigator();
 }
@@ -398,11 +419,28 @@ function mergeSelectedPages() {
 
 async function renderAdmin() {
   setView("admin", "管理设置");
-  const [users, settings] = await Promise.all([api("/api/admin/users"), api("/api/admin/ai")]);
+  clearTimeout(state.explanationTimer);
+  const [users, settings, translations] = await Promise.all([api("/api/admin/users"), api("/api/admin/ai"), api("/api/admin/explanation-translations")]);
+  const translationStatus = translations.status === "processing" ? `正在补全：${translations.processed}/${translations.total}` : translations.missing ? `尚有 ${translations.missing} 道题未补齐` : "全部题目已具备中、日、英解析";
   $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>管理设置</h1><p>管理登录用户和用于答案生成的 OpenAI 兼容接口。</p></div></div><div class="admin-grid">
     <section class="panel"><h2>AI 答案服务</h2><p>OCR 图片不会发送到此服务。这里只发送整理后的文字。API Key 在数据库中使用本机密钥加密保存。</p><form id="ai-settings-form" class="stack-form"><label>API 地址<input name="base_url" required value="${escapeHtml(settings.base_url)}" placeholder="https://api.openai.com/v1"></label><label>模型名称<input name="model" required value="${escapeHtml(settings.model)}" placeholder="gpt-6.2-sol"></label><label>API Key${settings.key_configured ? " · 已保存，留空保持不变" : ""}<input name="api_key" type="password" autocomplete="new-password" placeholder="sk-…" ${settings.key_configured ? "" : "required"}></label><button class="button primary" type="submit">加密保存设置 <span>→</span></button></form></section>
+    <section class="panel"><h2>题目解析语言</h2><p id="translation-progress">${escapeHtml(translationStatus)}${translations.error ? ` · ${escapeHtml(translations.error)}` : ""}</p><button class="button secondary" data-action="retry-explanation-translations" ${translations.status === "processing" || !translations.missing ? "disabled" : ""}>${translations.status === "processing" ? "正在补全…" : "补全/重试现有题目解析"}</button></section>
     <section class="panel"><h2>用户管理</h2><p>创建独立账号。每个用户有自己的题库和答题记录。</p><form id="user-form" class="stack-form"><label>用户名<input name="username" required minlength="3" maxlength="40" placeholder="字母、数字或 _ . -"></label><label>初始密码<input name="password" type="password" required minlength="10" autocomplete="new-password" placeholder="至少 10 个字符"></label><button class="button secondary" type="submit">＋ 创建用户</button></form><div style="overflow-x:auto;margin-top:18px"><table class="user-table"><thead><tr><th>用户</th><th>权限</th><th>创建时间</th><th></th></tr></thead><tbody>${users.map((user) => `<tr><td>${escapeHtml(user.username)}</td><td>${user.role === "admin" ? "管理员" : "成员"}</td><td>${new Date(user.created_at).toLocaleDateString()}</td><td>${user.role === "user" ? `<button class="mini-button delete" data-action="delete-user" data-id="${user.id}">删除</button>` : ""}</td></tr>`).join("")}</tbody></table></div></section>
     <section class="panel"><h2>部署与数据</h2><p>数据库保存在项目的 <code>data/</code> 文件夹。Tailscale 同网设备可以通过主机的 Tailscale IP 和端口 8080 访问。</p><span class="tag">SQLite · 本机持久化</span> <span class="tag">图片本地 OCR</span> <span class="tag">日语 + 英语</span></section></div>`;
+  if (translations.status === "processing") pollExplanationTranslations();
+}
+function pollExplanationTranslations() {
+  clearTimeout(state.explanationTimer);
+  state.explanationTimer = setTimeout(async () => {
+    if (state.view !== "admin") return;
+    try {
+      const status = await api("/api/admin/explanation-translations");
+      const progress = $("#translation-progress");
+      if (progress) progress.textContent = status.status === "processing" ? `正在补全：${status.processed}/${status.total}` : status.missing ? `尚有 ${status.missing} 道题未补齐${status.error ? ` · ${status.error}` : ""}` : "全部题目已具备中、日、英解析";
+      if (status.status === "processing") pollExplanationTranslations();
+      else if (status.status === "completed") renderAdmin();
+    } catch (error) { console.warn("Translation status unavailable", error); }
+  }, 1800);
 }
 
 $("#login-form").addEventListener("submit", async (event) => {
@@ -422,7 +460,8 @@ $("#question-form").addEventListener("submit", async (event) => {
     const pieces = line.split("|"); return { key: (pieces.length > 1 ? pieces.shift() : String.fromCharCode(65 + index)).trim(), text: pieces.join("|").trim() };
   }).filter((option) => option.text);
   const answers = form.elements.answers.value.split(kind === "multiple" ? /[,，\s]+/ : /\r?\n/).map((item) => item.trim()).filter(Boolean);
-  const payload = { kind, stem: form.elements.stem.value, options, answers, explanation: form.elements.explanation.value, source: form.elements.source.value };
+  const explanations = { zh: form.elements.explanation_zh.value, ja: form.elements.explanation_ja.value, en: form.elements.explanation_en.value };
+  const payload = { kind, stem: form.elements.stem.value, options, answers, explanation: explanations[state.explanationLanguage] || explanations.zh, explanations, source: form.elements.source.value };
   try {
     const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
     if (!id && state.draftEditIndex !== null) {
@@ -521,6 +560,8 @@ $("#view").addEventListener("click", async (event) => {
       const result = await api(`/api/import-drafts/${draft.id}`, { method: "PUT", body: JSON.stringify({ ...draft, force_recheck: true }) });
       await loadAiDrafts(); drawDrafts();
       toast(result.draft.status === "pending" ? "AI 复核通过，可以导入。" : result.draft.status === "duplicate" ? "AI 复核后发现重复，不能导入。" : `仍未通过：${(result.draft.errors || []).join("；")}`);
+    } else if (action === "retry-explanation-translations") {
+      await api("/api/admin/explanation-translations", { method: "POST" }); toast("开始补全现有题目的中日英解析。"); renderAdmin();
     } else if (action === "delete-user") {
       if (confirm("删除用户会一并删除其题库和答题记录。确定继续吗？")) { await api(`/api/admin/users/${id}`, { method: "DELETE" }); toast("用户已删除。"); renderAdmin(); }
     }
@@ -538,6 +579,7 @@ $("#view").addEventListener("submit", async (event) => {
   }
 });
 $("#top-new-bank").addEventListener("click", openBankDialog);
+$("#language-toggle").addEventListener("click", () => setExplanationLanguage(state.explanationLanguage));
 $("#error-prev").addEventListener("click", () => navigateErrorDraft(-1));
 $("#error-next").addEventListener("click", () => navigateErrorDraft(1));
 $("#ai-task-nav").addEventListener("click", () => openAiTaskFromMenu().catch((error) => toast(error.message)));

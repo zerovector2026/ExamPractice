@@ -73,7 +73,8 @@ def init_db() -> None:
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
                 disabled INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                explanation_language TEXT NOT NULL DEFAULT 'zh'
             );
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -97,6 +98,9 @@ def init_db() -> None:
                 options_json TEXT NOT NULL DEFAULT '[]',
                 answers_json TEXT NOT NULL DEFAULT '[]',
                 explanation TEXT NOT NULL DEFAULT '',
+                explanation_zh TEXT NOT NULL DEFAULT '',
+                explanation_ja TEXT NOT NULL DEFAULT '',
+                explanation_en TEXT NOT NULL DEFAULT '',
                 source TEXT NOT NULL DEFAULT 'manual',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -161,6 +165,14 @@ def init_db() -> None:
                 attempts INTEGER NOT NULL DEFAULT 1,
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS explanation_translation_jobs (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                status TEXT NOT NULL DEFAULT 'idle',
+                processed INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_banks_user ON banks(user_id);
             CREATE INDEX IF NOT EXISTS idx_questions_bank ON questions(bank_id, id);
             CREATE INDEX IF NOT EXISTS idx_import_user ON import_jobs(user_id, created_at);
@@ -175,6 +187,13 @@ def init_db() -> None:
                                  ("ai_acknowledged", "INTEGER NOT NULL DEFAULT 0")):
             if name not in job_columns:
                 conn.execute(f"ALTER TABLE import_jobs ADD COLUMN {name} {definition}")
+        user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+        if "explanation_language" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN explanation_language TEXT NOT NULL DEFAULT 'zh'")
+        question_columns = {row["name"] for row in conn.execute("PRAGMA table_info(questions)")}
+        for name in ("explanation_zh", "explanation_ja", "explanation_en"):
+            if name not in question_columns:
+                conn.execute(f"ALTER TABLE questions ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
         root = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()
         initial_password = os.environ.get("ROOT_INITIAL_PASSWORD", "").strip()
         if not root and initial_password:
@@ -250,9 +269,11 @@ def require_bank(conn: sqlite3.Connection, bank_id: int, user_id: int) -> sqlite
 
 
 def question_public(row: sqlite3.Row, reveal: bool = False) -> dict[str, Any]:
+    explanations = {language: str(row[f"explanation_{language}"] or "") for language in ("zh", "ja", "en")}
     result = {
         "id": row["id"], "bank_id": row["bank_id"], "kind": row["kind"], "stem": row["stem"],
         "options": parse_json(row["options_json"], []), "explanation": row["explanation"],
+        "explanations": explanations,
         "source": row["source"], "created_at": row["created_at"], "updated_at": row["updated_at"],
     }
     if reveal:
@@ -260,7 +281,7 @@ def question_public(row: sqlite3.Row, reveal: bool = False) -> dict[str, Any]:
     return result
 
 
-def clean_question(payload: dict[str, Any]) -> dict[str, Any]:
+def clean_question(payload: dict[str, Any], language: str = "zh") -> dict[str, Any]:
     kind = str(payload.get("kind", "single"))
     if kind not in {"single", "multiple", "fill", "short"}:
         raise HTTPException(422, "不支持的题型。")
@@ -292,17 +313,24 @@ def clean_question(payload: dict[str, Any]) -> dict[str, Any]:
     elif kind == "fill" and not clean_answers:
         raise HTTPException(422, "填空题至少需要填写一个正确答案。")
     explanation = str(payload.get("explanation", "")).strip()[:30_000]
+    supplied = payload.get("explanations", {})
+    explanations = {lang: str(supplied.get(lang) or "").strip()[:30_000] for lang in ("zh", "ja", "en")} if isinstance(supplied, dict) else {lang: "" for lang in ("zh", "ja", "en")}
+    if explanation and language in explanations and not explanations[language]:
+        explanations[language] = explanation
+    if not explanation:
+        explanation = explanations.get("zh") or explanations.get(language, "")
     return {"kind": kind, "stem": stem, "options": normalized_options, "answers": clean_answers,
-            "explanation": explanation, "source": str(payload.get("source", "manual"))[:40]}
+            "explanation": explanation, "explanations": explanations, "source": str(payload.get("source", "manual"))[:40]}
 
 
-def create_question(conn: sqlite3.Connection, bank_id: int, payload: dict[str, Any]) -> int:
-    item = clean_question(payload)
+def create_question(conn: sqlite3.Connection, bank_id: int, payload: dict[str, Any], language: str = "zh") -> int:
+    item = clean_question(payload, language)
     now = utcnow()
     cursor = conn.execute(
-        "INSERT INTO questions(bank_id,kind,stem,options_json,answers_json,explanation,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO questions(bank_id,kind,stem,options_json,answers_json,explanation,explanation_zh,explanation_ja,explanation_en,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         (bank_id, item["kind"], item["stem"], json.dumps(item["options"], ensure_ascii=False),
-         json.dumps(item["answers"], ensure_ascii=False), item["explanation"], item["source"], now, now),
+         json.dumps(item["answers"], ensure_ascii=False), item["explanation"], item["explanations"]["zh"],
+         item["explanations"]["ja"], item["explanations"]["en"], item["source"], now, now),
     )
     return int(cursor.lastrowid)
 
@@ -379,6 +407,9 @@ def startup() -> None:
         interrupted_ai = conn.execute("SELECT id FROM import_jobs WHERE ai_status='processing'").fetchall()
     for row in interrupted_ai:
         threading.Thread(target=lambda job_id=row["id"]: asyncio.run(process_ai_generation(job_id)), daemon=True).start()
+    with db() as conn:
+        conn.execute("UPDATE explanation_translation_jobs SET status='idle' WHERE id=1 AND status='processing'")
+    start_explanation_backfill()
 
 
 @app.get("/")
@@ -396,7 +427,7 @@ def bootstrap(request: Request) -> dict[str, Any]:
         token_hash = hashlib.sha256(raw.encode()).hexdigest()
         with db() as conn:
             row = conn.execute(
-                "SELECT u.id,u.username,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0",
+                "SELECT u.id,u.username,u.role,u.explanation_language FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0",
                 (token_hash, utcnow()),
             ).fetchone()
             user = row_dict(row)
@@ -416,7 +447,7 @@ async def login(request: Request) -> JSONResponse:
         conn.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
                      (hashlib.sha256(token.encode()).hexdigest(), row["id"],
                       (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).isoformat(), utcnow()))
-    response = JSONResponse({"user": {"id": row["id"], "username": row["username"], "role": row["role"]}})
+    response = JSONResponse({"user": {"id": row["id"], "username": row["username"], "role": row["role"], "explanation_language": row["explanation_language"]}})
     response.set_cookie(COOKIE_NAME, token, httponly=True, secure=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
                         samesite="lax", max_age=SESSION_DAYS * 86400, path="/")
     return response
@@ -431,6 +462,34 @@ def logout(request: Request) -> JSONResponse:
     response = JSONResponse({"ok": True})
     response.delete_cookie(COOKIE_NAME, path="/")
     return response
+
+
+@app.put("/api/me/preferences")
+async def update_user_preferences(request: Request) -> dict[str, str]:
+    user, payload = require_user(request), await request.json()
+    language = str(payload.get("explanation_language", ""))
+    if language not in {"zh", "ja", "en"}:
+        raise HTTPException(422, "解析语言仅支持中文、日语或英语。")
+    with db() as conn:
+        conn.execute("UPDATE users SET explanation_language=? WHERE id=?", (language, user["id"]))
+    return {"explanation_language": language}
+
+
+@app.get("/api/admin/explanation-translations")
+def explanation_translation_status(request: Request) -> dict[str, Any]:
+    require_user(request, admin=True)
+    with db() as conn:
+        return get_explanation_translation_status(conn)
+
+
+@app.post("/api/admin/explanation-translations")
+def retry_explanation_translations(request: Request) -> dict[str, Any]:
+    require_user(request, admin=True)
+    with db() as conn:
+        current = conn.execute("SELECT status FROM explanation_translation_jobs WHERE id=1").fetchone()
+    if current and current["status"] == "processing":
+        raise HTTPException(409, "三语解析仍在处理中。")
+    return start_explanation_backfill()
 
 
 @app.put("/api/account/password")
@@ -518,8 +577,9 @@ def list_questions(bank_id: int, request: Request, q: str = "") -> list[dict[str
     user = require_user(request)
     with db() as conn:
         require_bank(conn, bank_id, user["id"])
-        rows = conn.execute("SELECT * FROM questions WHERE bank_id=? AND (?='' OR stem LIKE ? OR explanation LIKE ?) ORDER BY id",
-                            (bank_id, q, f"%{q}%", f"%{q}%")).fetchall()
+        pattern = f"%{q}%"
+        rows = conn.execute("SELECT * FROM questions WHERE bank_id=? AND (?='' OR stem LIKE ? OR explanation LIKE ? OR explanation_zh LIKE ? OR explanation_ja LIKE ? OR explanation_en LIKE ?) ORDER BY id",
+                            (bank_id, q, pattern, pattern, pattern, pattern, pattern)).fetchall()
     return [question_public(row, True) for row in rows]
 
 
@@ -528,7 +588,7 @@ async def add_question(bank_id: int, request: Request) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()
     with db() as conn:
         require_bank(conn, bank_id, user["id"])
-        qid = create_question(conn, bank_id, payload)
+        qid = create_question(conn, bank_id, payload, user["explanation_language"])
         conn.execute("UPDATE banks SET updated_at=? WHERE id=?", (utcnow(), bank_id))
         return question_public(conn.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone(), True)
 
@@ -541,7 +601,7 @@ async def add_questions_bulk(bank_id: int, request: Request) -> list[dict[str, A
         raise HTTPException(422, "请提供 1–200 道待加入的题目。")
     with db() as conn:
         require_bank(conn, bank_id, user["id"])
-        ids = [create_question(conn, bank_id, question) for question in questions]
+        ids = [create_question(conn, bank_id, question, user["explanation_language"]) for question in questions]
         conn.execute("UPDATE banks SET updated_at=? WHERE id=?", (utcnow(), bank_id))
         rows = [conn.execute("SELECT * FROM questions WHERE id=?", (question_id,)).fetchone() for question_id in ids]
         return [question_public(row, True) for row in rows]
@@ -555,10 +615,11 @@ async def edit_question(question_id: int, request: Request) -> dict[str, Any]:
                            (question_id, user["id"])).fetchone()
         if not row:
             raise HTTPException(404, "题目不存在。")
-        item = clean_question(payload)
-        conn.execute("UPDATE questions SET kind=?,stem=?,options_json=?,answers_json=?,explanation=?,source=?,updated_at=? WHERE id=?",
+        item = clean_question(payload, user["explanation_language"])
+        conn.execute("UPDATE questions SET kind=?,stem=?,options_json=?,answers_json=?,explanation=?,explanation_zh=?,explanation_ja=?,explanation_en=?,source=?,updated_at=? WHERE id=?",
                      (item["kind"], item["stem"], json.dumps(item["options"], ensure_ascii=False),
-                      json.dumps(item["answers"], ensure_ascii=False), item["explanation"], item["source"], utcnow(), question_id))
+                      json.dumps(item["answers"], ensure_ascii=False), item["explanation"], item["explanations"]["zh"],
+                      item["explanations"]["ja"], item["explanations"]["en"], item["source"], utcnow(), question_id))
         return question_public(conn.execute("SELECT * FROM questions WHERE id=?", (question_id,)).fetchone(), True)
 
 
@@ -679,7 +740,9 @@ async def practice_submit(request: Request) -> dict[str, Any]:
         streak = ((existing["correct_streak"] if existing else 0) + 1) if correct else 0
         conn.execute("INSERT INTO attempts(user_id,question_id,attempts,correct_count,wrong_count,correct_streak,last_attempt_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,correct_count=excluded.correct_count,wrong_count=excluded.wrong_count,correct_streak=excluded.correct_streak,last_attempt_at=excluded.last_attempt_at",
                      (user["id"], question_id, attempts, correct_count, wrong_count, streak, utcnow()))
-        result = {"correct": correct, "answers": expected, "explanation": row["explanation"],
+        translations = {lang: str(row[f"explanation_{lang}"] or "") for lang in ("zh", "ja", "en")}
+        result = {"correct": correct, "answers": expected, "explanation": translations.get(user["explanation_language"]) or row["explanation"],
+                  "explanations": translations,
                   "stats": {"attempts": attempts, "wrong_count": wrong_count, "correct_streak": streak}}
         conn.execute("UPDATE practice_sessions SET current_result_json=?,updated_at=? WHERE user_id=? AND current_question_id=?",
                      (json.dumps(result, ensure_ascii=False), utcnow(), user["id"], question_id))
@@ -701,8 +764,10 @@ async def practice_reveal(request: Request) -> dict[str, Any]:
                          "ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,wrong_count=excluded.wrong_count,correct_streak=0,last_attempt_at=excluded.last_attempt_at",
                          (user["id"], row["id"], attempts, stats["correct_count"] if stats else 0,
                           wrong_count, utcnow()))
+            translations = {lang: str(row[f"explanation_{lang}"] or "") for lang in ("zh", "ja", "en")}
             result = {"correct": False, "revealed": True, "answers": parse_json(row["answers_json"], []),
-                      "explanation": row["explanation"],
+                      "explanation": translations.get(user["explanation_language"]) or row["explanation"],
+                      "explanations": translations,
                       "stats": {"attempts": attempts, "wrong_count": wrong_count, "correct_streak": 0}}
             conn.execute("UPDATE practice_sessions SET current_result_json=?,updated_at=? WHERE user_id=? AND current_question_id=?",
                          (json.dumps(result, ensure_ascii=False), utcnow(), user["id"], row["id"]))
@@ -782,6 +847,7 @@ async def save_ai_settings(request: Request) -> dict[str, Any]:
             raise HTTPException(422, "请填写 API Key。")
         conn.execute("INSERT INTO ai_settings(id,base_url,model,api_key_ciphertext,updated_at) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url,model=excluded.model,api_key_ciphertext=excluded.api_key_ciphertext,updated_at=excluded.updated_at",
                      (base_url, model, encrypted, utcnow()))
+    start_explanation_backfill()
     return {"ok": True, "base_url": base_url, "model": model, "key_configured": True}
 
 
@@ -914,7 +980,10 @@ def draft_validation_errors(payload: dict[str, Any]) -> list[str]:
         return [str(exc.detail)]
     if payload.get("needs_review"):
         return [str(payload.get("review_note") or "AI 标记题目需要检查。")]
-    return []
+    translations = payload.get("explanations") if isinstance(payload.get("explanations"), dict) else {}
+    missing_languages = [name for lang, name in (("zh", "中文"), ("ja", "日语"), ("en", "英语"))
+                        if not str(translations.get(lang) or "").strip()]
+    return [f"缺少{language}解析，请重新识别或补齐三语解析。" for language in missing_languages]
 
 
 def normalize_duplicate(value: str) -> str:
@@ -961,12 +1030,14 @@ async def request_questions(settings: sqlite3.Row, key: str, text: str,
         "Extract every complete question, preserve code and options faithfully, infer the question type, and solve it. "
         "Never omit required choice options. Do not invent missing text. If incomplete, set needs_review=true. "
         "Return only JSON with a 'questions' array. Each item must have kind ('single','multiple','fill','short'), "
-        "stem, options (array of {key,text}), answers (array), explanation, needs_review (boolean), review_note. "
+        "stem, options (array of {key,text}), answers (array), explanations ({zh,ja,en}), explanation (Chinese compatibility field), needs_review (boolean), review_note. "
+        "Write natural, accurate Chinese, Japanese, and English explanations with equivalent reasoning and terminology. "
         "Choice items require at least two nonempty options and valid answer keys; single-choice has exactly one answer."
     )
     url = settings["base_url"].rstrip("/") + "/chat/completions"
+    user_content = text if system_prompt else "Parse and solve these OCR question pages.\n\n" + text
     body = {"model": settings["model"], "messages": [{"role": "system", "content": system_prompt},
-             {"role": "user", "content": "Parse and solve these OCR question pages.\n\n" + text}]}
+             {"role": "user", "content": user_content}]}
     if settings["model"].lower().startswith(("gpt-6-", "gpt-6.")):
         body["reasoning_effort"] = "medium"
     else:
@@ -994,6 +1065,69 @@ async def request_questions(settings: sqlite3.Row, key: str, text: str,
         return []
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"无法解析 AI 返回内容：{exc}") from exc
+
+
+async def backfill_question_explanations() -> None:
+    prompt = (
+        "Translate and, where useful, clarify explanations for existing exam questions in Chinese, Japanese, and English. "
+        "Preserve the exact answer and technical meaning; do not change code or invent facts. Use the supplied explanation "
+        "as source, and derive a concise explanation from the question and answer only when the source is empty. "
+        "Return only JSON: {\"questions\":[{\"id\":number,\"explanations\":{\"zh\":\"...\",\"ja\":\"...\",\"en\":\"...\"}}]}"
+    )
+    try:
+        with db() as conn:
+            settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
+            pending = conn.execute("SELECT q.id FROM questions q WHERE q.explanation_zh='' OR q.explanation_ja='' OR q.explanation_en='' ORDER BY q.id").fetchall()
+        if not settings or not settings["api_key_ciphertext"]:
+            raise RuntimeError("请先在管理设置中配置 AI API Key，再补全现有题目解析。")
+        key = fernet().decrypt(settings["api_key_ciphertext"].encode()).decode()
+        for offset in range(0, len(pending), 5):
+            ids = [row["id"] for row in pending[offset:offset + 5]]
+            placeholders = ",".join("?" for _ in ids)
+            with db() as conn:
+                questions = conn.execute(f"SELECT id,kind,stem,options_json,answers_json,explanation FROM questions WHERE id IN ({placeholders}) ORDER BY id", ids).fetchall()
+            input_items = [{"id": q["id"], "kind": q["kind"], "stem": q["stem"],
+                            "options": parse_json(q["options_json"], []), "answers": parse_json(q["answers_json"], []),
+                            "existing_explanation": q["explanation"]} for q in questions]
+            translated = await request_questions(settings, key, "Translate these saved question explanations:\n" + json.dumps(input_items, ensure_ascii=False), system_prompt=prompt)
+            by_id = {int(item["id"]): item for item in translated if str(item.get("id", "")).isdigit()}
+            with db() as conn:
+                for question in questions:
+                    item = by_id.get(question["id"], {})
+                    values = item.get("explanations", {})
+                    if not isinstance(values, dict) or not all(str(values.get(lang, "")).strip() for lang in ("zh", "ja", "en")):
+                        raise RuntimeError(f"题目 {question['id']} 的三语解析未完整返回。")
+                    conn.execute("UPDATE questions SET explanation_zh=?,explanation_ja=?,explanation_en=?,updated_at=? WHERE id=?",
+                                 (str(values["zh"]).strip()[:30_000], str(values["ja"]).strip()[:30_000],
+                                  str(values["en"]).strip()[:30_000], utcnow(), question["id"]))
+                processed = offset + len(questions)
+                conn.execute("UPDATE explanation_translation_jobs SET processed=?,updated_at=? WHERE id=1", (processed, utcnow()))
+        with db() as conn:
+            conn.execute("UPDATE explanation_translation_jobs SET status='completed',error='',updated_at=? WHERE id=1", (utcnow(),))
+    except Exception as exc:
+        with db() as conn:
+            conn.execute("UPDATE explanation_translation_jobs SET status='error',error=?,updated_at=? WHERE id=1", (str(exc)[:1500], utcnow()))
+
+
+def start_explanation_backfill() -> dict[str, Any]:
+    with db() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM questions WHERE explanation_zh='' OR explanation_ja='' OR explanation_en=''").fetchone()[0]
+        if not total:
+            conn.execute("INSERT INTO explanation_translation_jobs(id,status,processed,total,error,updated_at) VALUES(1,'completed',0,0,'',?) ON CONFLICT(id) DO UPDATE SET status='completed',processed=total,total=total,error='',updated_at=excluded.updated_at", (utcnow(),))
+            return {"status": "completed", "processed": 0, "total": 0}
+        current = conn.execute("SELECT status FROM explanation_translation_jobs WHERE id=1").fetchone()
+        if current and current["status"] == "processing":
+            return get_explanation_translation_status(conn)
+        conn.execute("INSERT INTO explanation_translation_jobs(id,status,processed,total,error,updated_at) VALUES(1,'processing',0,?,'',?) ON CONFLICT(id) DO UPDATE SET status='processing',processed=0,total=excluded.total,error='',updated_at=excluded.updated_at", (total, utcnow()))
+    threading.Thread(target=lambda: asyncio.run(backfill_question_explanations()), daemon=True).start()
+    return {"status": "processing", "processed": 0, "total": total}
+
+
+def get_explanation_translation_status(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM explanation_translation_jobs WHERE id=1").fetchone()
+    missing = conn.execute("SELECT COUNT(*) FROM questions WHERE explanation_zh='' OR explanation_ja='' OR explanation_en=''").fetchone()[0]
+    return {"status": row["status"] if row else "idle", "processed": row["processed"] if row else 0,
+            "total": row["total"] if row else missing, "missing": missing, "error": row["error"] if row else ""}
 
 
 def recognize_item_again(job_id: str, item_id: str) -> None:
@@ -1193,10 +1327,10 @@ async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]
         "options and supplied answer are complete and mutually consistent. For a single-choice item, return exactly one "
         "correct option key; for multiple choice, return every correct key. Preserve the user's stem and options unless "
         "they are clearly malformed; never invent missing source facts. Return one normalized item in the required JSON "
-        "schema, set needs_review=true when the question cannot be verified, and explain any correction in explanation. "
+        "schema, set needs_review=true when the question cannot be verified, and explain any correction in all three languages under explanations. "
         "Output exactly one JSON object in this shape: {\"questions\":[{\"kind\":\"single|multiple|fill|short\","
         "\"stem\":\"...\",\"options\":[{\"key\":\"A\",\"text\":\"...\"}],\"answers\":[\"...\"],"
-        "\"explanation\":\"...\",\"needs_review\":false,\"review_note\":\"\"}]}. Do not return a bare item."
+        "\"explanation\":\"...\",\"explanations\":{\"zh\":\"...\",\"ja\":\"...\",\"en\":\"...\"},\"needs_review\":false,\"review_note\":\"\"}]}. Do not return a bare item."
     )
     try:
         reviewed = await request_questions(settings, key,
@@ -1232,6 +1366,7 @@ def comparable_draft(value: dict[str, Any]) -> dict[str, Any]:
     return {"kind": str(value.get("kind", "single")), "stem": str(value.get("stem", "")).strip(),
             "options": normalized_options, "answers": [str(answer).strip() for answer in answers if str(answer).strip()],
             "explanation": str(value.get("explanation", "")).strip(),
+            "explanations": {lang: str((value.get("explanations") or {}).get(lang, "")).strip() for lang in ("zh", "ja", "en")},
             "source": str(value.get("source", "ocr_ai"))}
 
 

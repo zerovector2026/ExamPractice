@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f6f7f8">
   <title>题序 · ExamPractice</title>
-  <link rel="stylesheet" href="/static/styles.css?v=stem-panel-2">
+  <link rel="stylesheet" href="/static/styles.css?v=trilingual-1">
 </head>
 <body>
   <div id="toast" class="toast" role="status"></div>
@@ -47,7 +47,7 @@
       <header class="topbar">
         <button id="menu-toggle" class="icon-button menu-toggle" aria-label="打开菜单">☰</button>
         <div class="breadcrumb"><span>我的空间</span><i>/</i><strong id="page-title">总览</strong></div>
-        <div class="top-actions"><span class="top-date" id="today-label"></span><button class="button primary compact" id="top-new-bank">＋ 新建题库</button></div>
+        <div class="top-actions"><span class="top-date" id="today-label"></span><button class="button secondary compact" id="language-toggle" type="button" title="切换答案解析语言">解析：中文</button><button class="button primary compact" id="top-new-bank">＋ 新建题库</button></div>
       </header>
       <div id="view" class="view-content"></div>
     </main>
@@ -71,7 +71,7 @@
       <p class="field-hint">选择题选项每行一条，格式为 <code>A|选项内容</code>。填空与简答题可留空。</p>
       <label>选项<textarea name="options" rows="5" placeholder="A|第一项\nB|第二项\nC|第三项"></textarea></label>
       <label>正确答案 <span class="field-hint inline-hint">选择题填写选项标记；多选可用逗号分隔，填空题每行一个空的答案。</span><textarea name="answers" rows="2" required placeholder="A"></textarea></label>
-      <label>答案解析 <span class="optional">选填</span><textarea name="explanation" rows="4" placeholder="思路、关键知识点或代码执行过程"></textarea></label>
+      <div class="explanation-fields"><label>中文解析 <span class="optional">选填</span><textarea name="explanation_zh" rows="3" placeholder="中文思路或关键知识点"></textarea></label><label>日语解析 <span class="optional">选填</span><textarea name="explanation_ja" rows="3" placeholder="日本語の解説"></textarea></label><label>英语解析 <span class="optional">选填</span><textarea name="explanation_en" rows="3" placeholder="English explanation"></textarea></label></div>
       <div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button id="question-save-button" class="button primary" type="submit">保存题目 <span>→</span></button></div>
     </form>
   </dialog>
@@ -86,6 +86,6 @@
     </form>
   </dialog>
   <dialog id="password-dialog" class="modal"><form id="password-form" class="modal-content"><div class="modal-head"><div><p class="eyebrow">ACCOUNT SECURITY</p><h2>修改登录密码</h2></div><button type="button" class="icon-button close-modal" aria-label="关闭">×</button></div><label>当前密码<input name="current_password" type="password" autocomplete="current-password" required></label><label>新密码<input name="new_password" type="password" minlength="10" autocomplete="new-password" required placeholder="至少 10 个字符"></label><div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button class="button primary" type="submit">更新密码</button></div></form></dialog>
-  <script src="/static/app.js?v=practice-save-6" defer></script>
+  <script src="/static/app.js?v=trilingual-1" defer></script>
 </body>
 </html>
