@@ -1,6 +1,6 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 20,
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 12,
   drafts: [], draftEditIndex: null, draftEditMode: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
@@ -469,7 +469,7 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "next-question") await nextQuestion();
     else if (action === "end-practice") renderHome();
     else if (action === "font-up" || action === "font-down") {
-      state.practiceFontSize = Math.max(14, Math.min(34, state.practiceFontSize + (action === "font-up" ? 2 : -2)));
+      state.practiceFontSize = Math.max(12, Math.min(34, state.practiceFontSize + (action === "font-up" ? 2 : -2)));
       renderPracticeQuestion(state.session.result);
     }
     else if (action === "generate-drafts") await generateDrafts();
