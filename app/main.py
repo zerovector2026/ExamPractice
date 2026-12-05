@@ -862,12 +862,13 @@ def question_duplicate_signature(payload: dict[str, Any]) -> str:
 
 def estimate_question_count(items: list[sqlite3.Row]) -> int:
     """Provide a nonzero progress denominator while the first AI response is pending."""
-    heading = re.compile(
-        r"^\s*(?:第\s*\d+\s*(?:問|题|題)|(?:問|问题|問題|Q(?:uestion)?\s*)\s*\d+\s*[.．:：、)]|"
-        r"\d+\s*[.．、)]\s*(?=.*(?:次の|選びなさい|選択|正しい|答えなさい|Which|What|Choose|Select|following))",
-        re.IGNORECASE,
+    headings = (
+        re.compile(r"^\s*第\s*\d+\s*(?:問|题|題)"),
+        re.compile(r"^\s*(?:問|问题|問題|Q(?:uestion)?\s*)\s*\d+\s*[.．:：、)]", re.IGNORECASE),
+        re.compile(r"^\s*\d+\s*[.．、)]\s*.*(?:次の|選びなさい|選択|正しい|答えなさい|Which|What|Choose|Select|following)", re.IGNORECASE),
     )
-    matches = sum(1 for item in items for line in item["text"].splitlines() if heading.search(line))
+    matches = sum(1 for item in items for line in item["text"].splitlines()
+                  if any(pattern.search(line) for pattern in headings))
     # OCR may omit numbering, so use page count as a temporary floor. The first
     # AI response replaces this estimate with the actual number of questions.
     return max(1, matches, len(items))
