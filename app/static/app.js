@@ -116,6 +116,7 @@ function openQuestionEditor(bankId, question = null, draftIndex = null) {
   form.elements.answers.value = answersText(question?.answers || []);
   form.elements.explanation.value = question?.explanation || "";
   $("#question-dialog-title").textContent = question ? "编辑题目" : "添加题目";
+  $("#question-save-button").textContent = draftIndex === null ? "保存题目 →" : "保存并让 AI 重新检查 →";
   $("#question-dialog").showModal();
 }
 
@@ -316,13 +317,22 @@ $("#question-form").addEventListener("submit", async (event) => {
   try {
     const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
     if (!id && state.draftEditIndex !== null) {
-      await api(`/api/import-drafts/${state.draftEditIndex}`, { method: "PUT", body: JSON.stringify(payload) });
+      const saveButton = $("#question-save-button");
+      saveButton.disabled = true; saveButton.textContent = "AI 正在重新检查…";
+      const result = await api(`/api/import-drafts/${state.draftEditIndex}`, { method: "PUT", body: JSON.stringify(payload) });
       state.draftEditIndex = null;
-      $("#question-dialog").close(); toast("题目已修正并通过格式检查。"); await loadAiDrafts(); drawDrafts(); return;
+      $("#question-dialog").close(); await loadAiDrafts(); drawDrafts();
+      if (result.unchanged) toast("内容没有变化，题目状态保持不变。");
+      else {
+        const checked = result.draft;
+        toast(checked.status === "pending" ? "修改内容已由 AI 重新检查，可以导入。" : checked.status === "duplicate" ? "AI 检查后判定为重复题目，已禁止导入。" : `AI 检查未通过：${(checked.errors || []).join("；")}`);
+      }
+      return;
     }
     await api(id ? `/api/questions/${id}` : `/api/banks/${bankId}/questions`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
     $("#question-dialog").close(); toast("题目已保存。"); renderBank(Number(bankId));
   } catch (error) { toast(error.message); }
+  finally { const saveButton = $("#question-save-button"); if (saveButton) { saveButton.disabled = false; saveButton.textContent = state.draftEditIndex === null ? "保存题目 →" : "保存并让 AI 重新检查 →"; } }
 });
 $("#practice-select-form").addEventListener("submit", (event) => {
   event.preventDefault(); const ids = $$("#practice-bank-choices input:checked").map((input) => Number(input.value));

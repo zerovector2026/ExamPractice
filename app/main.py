@@ -887,8 +887,9 @@ def draft_is_duplicate(conn: sqlite3.Connection, bank_id: int, payload: dict[str
     return False
 
 
-async def request_questions(settings: sqlite3.Row, key: str, text: str) -> list[dict[str, Any]]:
-    system_prompt = (
+async def request_questions(settings: sqlite3.Row, key: str, text: str,
+                           system_prompt: str | None = None) -> list[dict[str, Any]]:
+    system_prompt = system_prompt or (
         "You are a careful exam-question parser and subject expert. Input is OCR text from Japanese/English exam pages. "
         "Extract every complete question, preserve code and options faithfully, infer the question type, and solve it. "
         "Never omit required choice options. Do not invent missing text. If incomplete, set needs_review=true. "
@@ -1066,17 +1067,62 @@ def get_ai_status(job_id: str, request: Request) -> dict[str, Any]:
 @app.put("/api/import-drafts/{draft_id}")
 async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()
-    item = clean_question(payload)
+    def comparable(value: dict[str, Any]) -> dict[str, Any]:
+        options = value.get("options") if isinstance(value.get("options"), list) else []
+        answers = value.get("answers") if isinstance(value.get("answers"), list) else []
+        normalized_options = []
+        for index, option in enumerate(options):
+            if isinstance(option, dict):
+                key, text = str(option.get("key") or string.ascii_uppercase[index % 26]).strip(), str(option.get("text", "")).strip()
+            else:
+                key, text = string.ascii_uppercase[index % 26], str(option).strip()
+            if text:
+                normalized_options.append({"key": key, "text": text})
+        return {"kind": str(value.get("kind", "single")), "stem": str(value.get("stem", "")).strip(),
+                "options": normalized_options, "answers": [str(answer).strip() for answer in answers if str(answer).strip()],
+                "explanation": str(value.get("explanation", "")).strip(),
+                "source": str(value.get("source", "ocr_ai"))}
+
     with db() as conn:
         row = conn.execute("SELECT d.* FROM import_drafts d JOIN import_jobs j ON j.id=d.job_id WHERE d.id=? AND j.user_id=?", (draft_id, user["id"])).fetchone()
         if not row:
             raise HTTPException(404, "AI 草稿不存在。")
-        if draft_is_duplicate(conn, conn.execute("SELECT bank_id FROM import_jobs WHERE id=?", (row["job_id"],)).fetchone()["bank_id"], item):
-            raise HTTPException(409, "此题与目标题库中的题目重复，不能导入。")
-        conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json='[]',status='pending' WHERE id=?",
-                     (json.dumps(item, ensure_ascii=False), draft_id))
+        existing = parse_json(row["question_json"], {})
+        if comparable(existing) == comparable(payload):
+            return {"unchanged": True, "draft": public_draft(row)}
+        job = conn.execute("SELECT bank_id FROM import_jobs WHERE id=?", (row["job_id"],)).fetchone()
+        settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
+    if not settings or not settings["api_key_ciphertext"]:
+        raise HTTPException(503, "请先在管理页配置 AI 地址、模型和 API Key，才能重新检查修改后的题目。")
+    try:
+        key = fernet().decrypt(settings["api_key_ciphertext"].encode()).decode()
+    except InvalidToken:
+        raise HTTPException(503, "API Key 无法解密，请检查 API_KEY_ENCRYPTION_KEY 是否与首次启动时一致。")
+    review_prompt = (
+        "You are reviewing exactly one user-edited exam question. Independently solve it and verify that its stem, type, "
+        "options and supplied answer are complete and mutually consistent. For a single-choice item, return exactly one "
+        "correct option key; for multiple choice, return every correct key. Preserve the user's stem and options unless "
+        "they are clearly malformed; never invent missing source facts. Return one normalized item in the required JSON "
+        "schema, set needs_review=true when the question cannot be verified, and explain any correction in explanation."
+    )
+    try:
+        reviewed = await request_questions(settings, key,
+                                           "Review and solve this edited question JSON:\n" + json.dumps(comparable(payload), ensure_ascii=False),
+                                           system_prompt=review_prompt)
+    except Exception as exc:
+        raise HTTPException(502, f"AI 重新检查失败：{str(exc)[:900]}") from exc
+    item = reviewed[0] if reviewed else comparable(payload)
+    errors = draft_validation_errors(item) if reviewed else ["AI 未能重新检查这道题，请重试或继续修改。"]
+    status = "invalid" if errors else "pending"
+    if not errors:
+        with db() as conn:
+            if draft_is_duplicate(conn, job["bank_id"], item):
+                status, errors = "duplicate", ["与目标题库中的题目重复。"]
+    with db() as conn:
+        conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json=?,status=? WHERE id=?",
+                     (json.dumps(item, ensure_ascii=False), json.dumps(errors, ensure_ascii=False), status, draft_id))
         updated = conn.execute("SELECT * FROM import_drafts WHERE id=?", (draft_id,)).fetchone()
-    return public_draft(updated)
+    return {"unchanged": False, "draft": public_draft(updated)}
 
 
 @app.post("/api/import-drafts/{draft_id}/import")
