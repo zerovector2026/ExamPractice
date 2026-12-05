@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null,
-  drafts: [], savedDrafts: new Set(), draftEditIndex: null,
+const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null,
+  drafts: [], draftEditIndex: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
 function escapeHtml(value = "") {
@@ -175,7 +175,7 @@ async function renderImport(bankId) {
   if (!bank) return renderBanks();
   state.bankId = bankId; setView("import", "批量图片导入"); clearInterval(state.importTimer);
   $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">LOCAL OCR · TEXT ONLY AI</p><h1>从截图导入题目</h1><p>当前题库：${escapeHtml(bank.title)}</p></div><button class="button ghost" data-action="open-bank" data-id="${bankId}">返回题库</button></div>
-    <div class="import-intro"><b>图片只在本机进行 OCR。</b> 使用日语 + 英语识别；识别文本会暂存在 SQLite。你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。原图在 OCR 完成后自动清除。</div>
+    <div class="import-intro"><b>图片只在本机进行 OCR。</b> 使用日语 + 英语识别；识别文字会暂存在 SQLite。你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。原图仅暂存在本机，清理导入记录时删除。</div>
     <div class="upload-box"><div class="upload-icon">▧</div><strong>一次选择多张图片</strong><p>JPG、PNG、WebP、BMP · 最多 50 张，每张 20 MB</p><label class="button secondary" for="image-files">选择图片</label><input id="image-files" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" multiple></div>
     <div id="import-status" class="job-progress"></div><div id="ocr-items"></div><div id="ai-drafts"></div><section class="import-history"><div class="section-heading"><h2>本机识别记录</h2><span class="field-hint">文字仅保存在本机，完成后可清理</span></div><div id="import-history-list"></div></section>`;
   refreshImportHistory(bankId).catch((error) => toast(error.message));
@@ -201,7 +201,7 @@ async function pollImport() {
     const job = await api(`/api/import-jobs/${state.jobId}`);
     const finished = job.items.filter((item) => item.status === "done" || item.status === "error").length;
     $("#import-status").innerHTML = job.status === "completed" || job.status === "completed_with_errors" ? `<b>${finished} / ${job.items.length} 张处理完成</b> · 识别文本可编辑，选择要送给 AI 的页面。` : `<span class="status-dot"></span> 正在识别 ${finished} / ${job.items.length} 张图片…`;
-    $("#ocr-items").innerHTML = job.items.map((item, index) => `<article class="ocr-item"><div class="ocr-item-head"><input type="checkbox" class="ocr-select" data-id="${item.id}" ${item.status === "done" ? "checked" : "disabled"}><strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(item.filename)}</strong><span class="ocr-status">${item.status === "done" ? "已识别" : item.status === "error" ? `失败：${escapeHtml(item.error)}` : "识别中"}</span></div><textarea data-ocr-text="${item.id}" ${item.status !== "done" ? "disabled" : ""} placeholder="识别文本完成后显示在这里…">${escapeHtml(item.text)}</textarea></article>`).join("") + (job.items.length ? `<div class="heading-actions"><button class="button secondary" data-action="merge-pages">合并选中页文字</button><button class="button primary" data-action="generate-drafts">让 AI 生成题目与答案 <span>→</span></button></div>` : "");
+    $("#ocr-items").innerHTML = job.items.map((item, index) => `<article class="ocr-item"><div class="ocr-item-head"><input type="checkbox" class="ocr-select" data-id="${item.id}" ${item.status === "done" ? "checked" : "disabled"}><strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(item.filename)}</strong><span class="ocr-status">${item.status === "done" ? "已识别" : item.status === "error" ? `失败：${escapeHtml(item.error)}` : "识别中"}</span></div><textarea data-ocr-text="${item.id}" ${item.status !== "done" ? "disabled" : ""} placeholder="识别文本完成后显示在这里…">${escapeHtml(item.text)}</textarea></article>`).join("") + (job.items.length ? `<div class="heading-actions"><button class="button secondary" data-action="merge-pages">合并选中页文字</button><button class="button primary" data-action="generate-drafts">让 AI 生成题目与答案 →</button><button class="button ghost" data-action="background-ai">后台处理</button></div>` : "");
     if (job.status === "completed" || job.status === "completed_with_errors") {
       clearInterval(state.importTimer);
       $("#ocr-items").insertAdjacentHTML("beforeend", `<div class="heading-actions" style="margin-top:12px"><button class="button ghost" data-action="clear-import" data-job="${job.id}">清理本机识别文字</button></div>`);
@@ -223,42 +223,51 @@ async function saveOcrEdits() {
 async function generateDrafts() {
   const ids = await saveOcrEdits();
   if (!ids.length) { toast("至少选择一个已识别页面。"); return; }
-  const button = $(`[data-action="generate-drafts"]`); button.disabled = true; button.textContent = "正在按文字分段并请求 AI…";
-  try {
-    const result = await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
-    renderDrafts(result.questions);
-    toast(`AI 返回 ${result.questions.length} 道题目草稿，请检查后再保存。`);
-  } finally { if (button) { button.disabled = false; button.innerHTML = "让 AI 生成题目与答案 <span>→</span>"; } }
+  state.aiJobId = state.jobId;
+  await api(`/api/import-jobs/${state.jobId}/generate`, { method: "POST", body: JSON.stringify({ item_ids: ids }) });
+  pollAiJob(); clearInterval(state.aiTimer); state.aiTimer = setInterval(pollAiJob, 1700);
 }
-function renderDrafts(questions) {
-  state.drafts = questions.map((question) => ({
-    kind: ["single", "multiple", "fill", "short"].includes(question.kind) ? question.kind : "single",
-    stem: question.stem || "",
-    options: Array.isArray(question.options) ? question.options.map((option, index) => typeof option === "string" ? { key: String.fromCharCode(65 + index), text: option } : option) : [],
-    answers: Array.isArray(question.answers) ? question.answers : (question.answers ? [question.answers] : []),
-    explanation: question.explanation || "", source: "ocr_ai", needs_review: Boolean(question.needs_review),
-    review_note: question.review_note || ""
-  }));
-  state.savedDrafts = new Set();
-  drawDrafts();
+async function pollAiJob() {
+  const jobId = state.aiJobId; if (!jobId) return;
+  try {
+    const result = await api(`/api/import-jobs/${jobId}/ai-status`);
+    state.drafts = result.drafts.map((item) => ({ ...item.question, id: item.id, status: item.status, errors: item.errors, attempts: item.attempts }));
+    const progress = `${result.processed}/${result.total}`;
+    const activeButton = $(`[data-action="generate-drafts"]`);
+    if (activeButton && state.view === "import" && state.jobId === jobId) {
+      activeButton.disabled = result.status === "processing";
+      activeButton.innerHTML = `让 AI 生成题目与答案（${progress}）`;
+      if (result.drafts.length || result.status === "completed" || result.status === "error") drawDrafts();
+    }
+    const floater = $("#ai-background");
+    if (result.status === "processing") { floater.classList.remove("hidden", "complete", "failed"); floater.innerHTML = `AI 正在处理 ${progress} <small>点击返回导入页</small>`; }
+    else if (result.status === "completed" || result.status === "error") {
+      clearInterval(state.aiTimer); floater.classList.remove("hidden"); floater.classList.add(result.status === "completed" ? "complete" : "failed");
+      floater.innerHTML = result.status === "completed" ? `AI 处理已完成 ✓ <small>点击查看剩余题目</small>` : `AI 处理失败 <small>${escapeHtml(result.error || "点击查看")}</small>`;
+      if (result.status === "error") toast(result.error || "AI 处理失败。");
+      if (state.view === "import" && state.jobId === jobId) drawDrafts();
+    } else floater.classList.remove("hidden");
+  } catch (error) { clearInterval(state.aiTimer); toast(error.message); }
 }
 function drawDrafts() {
   const container = $("#ai-drafts");
-  const pending = state.drafts.filter((_, index) => !state.savedDrafts.has(index)).length;
-  container.innerHTML = `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道草稿</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "全部已加入题库 ✓"}</button></div><p class="field-hint">请检查题干、代码、选项和答案；可先编辑单题，再一键加入其余草稿。批量保存会整体成功或整体回滚。</p>${state.drafts.map((draft, index) => {
-    const packed = encodeURIComponent(JSON.stringify(draft));
-    return `<article class="draft-card"><div class="draft-meta">${typeName(draft.kind)}${draft.needs_review ? ` · <span style="color:#bb6d32">需要检查：${escapeHtml(draft.review_note || "题目可能不完整")}</span>` : ""}</div><h4>${escapeHtml(draft.stem)}</h4><div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button><button class="button ${state.savedDrafts.has(index) ? "secondary" : "primary"} compact" data-action="save-draft" data-index="${index}" ${state.savedDrafts.has(index) ? "disabled" : ""}>${state.savedDrafts.has(index) ? "已加入 ✓" : "单独加入"}</button></div></article>`;
-  }).join("")}</section>`;
+  if (!container) return;
+  const pending = state.drafts.filter((draft) => draft.status === "pending").length;
+  container.innerHTML = state.drafts.length ? `<section class="ai-preview"><div class="section-heading"><h3>AI 识别结果 · ${state.drafts.length} 道待处理</h3><button class="button primary compact" data-action="save-all-drafts" ${pending ? "" : "disabled"}>${pending ? `一键加入题库（${pending}）` : "没有可导入题目"}</button></div><p class="field-hint">格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。</p>${state.drafts.map((draft, index) => {
+    const invalid = draft.status === "invalid", duplicate = draft.status === "duplicate";
+    const options = Array.isArray(draft.options) && draft.options.length ? `<div class="question-options">${draft.options.map((option, i) => { const value = typeof option === "string" ? { key: String.fromCharCode(65 + i), text: option } : option; return `<div><b>${escapeHtml(value.key || "")}. </b>${escapeHtml(value.text || "")}</div>`; }).join("")}</div>` : "";
+    return `<article class="draft-card ${invalid ? "draft-invalid" : ""} ${duplicate ? "draft-duplicate" : ""}"><div class="draft-meta">${typeName(draft.kind)}${invalid ? ` · <span>格式错误：${escapeHtml((draft.errors || []).join("；"))}</span>` : duplicate ? ` · <span>重复题目，已禁止导入</span>` : ""}</div><h4>${escapeHtml(draft.stem || "（缺少题干）")}</h4>${options}<div class="draft-answer">答案：${escapeHtml(answersText(draft.answers))}</div><div class="question-actions"><button class="mini-button" data-action="edit-draft" data-index="${index}">编辑</button><button class="button ${draft.status === "pending" ? "primary" : "secondary"} compact" data-action="save-draft" data-index="${index}" ${draft.status !== "pending" ? "disabled" : ""}>${draft.status === "pending" ? "单独加入" : invalid ? "修正后才能加入" : "重复，不能加入"}</button></div></article>`;
+  }).join("")}</section>` : "";
 }
 async function saveDraftsBulk() {
-  const pending = state.drafts.filter((_, index) => !state.savedDrafts.has(index));
+  const pending = state.drafts.filter((draft) => draft.status === "pending");
   if (!pending.length) return;
   const button = $("[data-action='save-all-drafts']"); if (button) { button.disabled = true; button.textContent = "正在加入题库…"; }
-  try {
-    await api(`/api/banks/${state.bankId}/questions/bulk`, { method: "POST", body: JSON.stringify({ questions: pending }) });
-    state.drafts.forEach((_, index) => state.savedDrafts.add(index)); drawDrafts(); toast(`已将 ${pending.length} 道题目和答案加入题库。`);
-  } catch (error) { if (button) { button.disabled = false; button.textContent = `一键加入题库（${pending.length}）`; } toast(error.message); }
+  let added = 0;
+  for (const draft of pending) { try { await api(`/api/import-drafts/${draft.id}/import`, { method: "POST" }); added++; } catch (error) { toast(error.message); } await loadAiDrafts(); }
+  drawDrafts(); toast(`成功加入 ${added} 道题目；未成功的仍保留在页面。`);
 }
+async function loadAiDrafts() { if (!state.jobId) return; const result = await api(`/api/import-jobs/${state.jobId}/ai-status`); state.drafts = result.drafts.map((item) => ({ ...item.question, id: item.id, status: item.status, errors: item.errors, attempts: item.attempts })); }
 function mergeSelectedPages() {
   const areas = $$(".ocr-select:checked").map((checkbox) => $(`[data-ocr-text="${checkbox.dataset.id}"]`)).filter(Boolean);
   if (areas.length < 2) { toast("至少选择两页才能合并。"); return; }
@@ -298,9 +307,9 @@ $("#question-form").addEventListener("submit", async (event) => {
   try {
     const id = form.elements.question_id.value, bankId = form.elements.bank_id.value;
     if (!id && state.draftEditIndex !== null) {
-      await api(`/api/banks/${bankId}/questions`, { method: "POST", body: JSON.stringify(payload) });
-      state.savedDrafts.add(state.draftEditIndex); state.draftEditIndex = null;
-      $("#question-dialog").close(); toast("修改后的题目已加入题库。"); drawDrafts(); return;
+      await api(`/api/import-drafts/${state.draftEditIndex}`, { method: "PUT", body: JSON.stringify(payload) });
+      state.draftEditIndex = null;
+      $("#question-dialog").close(); toast("题目已修正并通过格式检查。"); await loadAiDrafts(); drawDrafts(); return;
     }
     await api(id ? `/api/questions/${id}` : `/api/banks/${bankId}/questions`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
     $("#question-dialog").close(); toast("题目已保存。"); renderBank(Number(bankId));
@@ -335,6 +344,9 @@ $("#view").addEventListener("click", async (event) => {
     } else if (action === "import") renderImport(state.bankId);
     else if (action === "resume-import") {
       clearInterval(state.importTimer); state.jobId = button.dataset.job; await pollImport();
+      state.aiJobId = state.jobId;
+      const aiState = await api(`/api/import-jobs/${state.jobId}/ai-status`);
+      if (aiState.status !== "idle") { await pollAiJob(); if (aiState.status === "processing") { clearInterval(state.aiTimer); state.aiTimer = setInterval(pollAiJob, 1700); } }
       const current = await api(`/api/import-jobs/${state.jobId}`);
       if (current.status === "queued" || current.status === "processing") state.importTimer = setInterval(pollImport, 1700);
     } else if (action === "clear-import") {
@@ -355,14 +367,15 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "next-question") await nextQuestion();
     else if (action === "end-practice") renderHome();
     else if (action === "generate-drafts") await generateDrafts();
+    else if (action === "background-ai") renderHome();
     else if (action === "merge-pages") mergeSelectedPages();
     else if (action === "save-all-drafts") await saveDraftsBulk();
     else if (action === "save-draft") {
-      const index = Number(button.dataset.index), draft = state.drafts[index];
-      await api(`/api/banks/${state.bankId}/questions`, { method: "POST", body: JSON.stringify(draft) });
-      state.savedDrafts.add(index); drawDrafts(); toast("题目已加入题库。");
+      const draft = state.drafts[Number(button.dataset.index)];
+      await api(`/api/import-drafts/${draft.id}/import`, { method: "POST" });
+      await loadAiDrafts(); drawDrafts(); toast("题目已加入题库。");
     } else if (action === "edit-draft") {
-      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], index);
+      const index = Number(button.dataset.index); openQuestionEditor(state.bankId, state.drafts[index], state.drafts[index].id);
     } else if (action === "delete-user") {
       if (confirm("删除用户会一并删除其题库和答题记录。确定继续吗？")) { await api(`/api/admin/users/${id}`, { method: "DELETE" }); toast("用户已删除。"); renderAdmin(); }
     }
@@ -380,6 +393,9 @@ $("#view").addEventListener("submit", async (event) => {
   }
 });
 $("#top-new-bank").addEventListener("click", openBankDialog);
+$("#ai-background").addEventListener("click", () => {
+  if (state.aiJobId) { const jobId = state.aiJobId; api(`/api/import-jobs/${jobId}`).then((job) => renderImport(job.bank_id)).then(async () => { state.jobId = jobId; await pollImport(); await loadAiDrafts(); drawDrafts(); }).catch((error) => toast(error.message)); }
+});
 $("#menu-toggle").addEventListener("click", () => {
   const sidebar = $("#sidebar");
   if (window.matchMedia("(max-width: 760px)").matches) {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -123,7 +124,12 @@ def init_db() -> None:
                 bank_id INTEGER NOT NULL REFERENCES banks(id) ON DELETE CASCADE,
                 status TEXT NOT NULL DEFAULT 'queued',
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                ai_status TEXT NOT NULL DEFAULT 'idle',
+                ai_processed INTEGER NOT NULL DEFAULT 0,
+                ai_total INTEGER NOT NULL DEFAULT 0,
+                ai_error TEXT NOT NULL DEFAULT '',
+                ai_source_item_ids_json TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS import_items (
                 id TEXT PRIMARY KEY,
@@ -134,11 +140,29 @@ def init_db() -> None:
                 error TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS import_drafts (
+                id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL REFERENCES import_jobs(id) ON DELETE CASCADE,
+                question_json TEXT NOT NULL,
+                source_item_ids_json TEXT NOT NULL DEFAULT '[]',
+                validation_errors_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
             CREATE INDEX IF NOT EXISTS idx_banks_user ON banks(user_id);
             CREATE INDEX IF NOT EXISTS idx_questions_bank ON questions(bank_id, id);
             CREATE INDEX IF NOT EXISTS idx_import_user ON import_jobs(user_id, created_at);
             """
         )
+        job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(import_jobs)")}
+        for name, definition in (("ai_status", "TEXT NOT NULL DEFAULT 'idle'"),
+                                 ("ai_processed", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("ai_total", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("ai_error", "TEXT NOT NULL DEFAULT ''"),
+                                 ("ai_source_item_ids_json", "TEXT NOT NULL DEFAULT '[]'")):
+            if name not in job_columns:
+                conn.execute(f"ALTER TABLE import_jobs ADD COLUMN {name} {definition}")
         root = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()
         initial_password = os.environ.get("ROOT_INITIAL_PASSWORD", "").strip()
         if not root and initial_password:
@@ -339,6 +363,10 @@ def startup() -> None:
         interrupted = conn.execute("SELECT id FROM import_jobs WHERE status IN ('queued','processing')").fetchall()
     for row in interrupted:
         threading.Thread(target=process_import_job, args=(row["id"],), daemon=True).start()
+    with db() as conn:
+        interrupted_ai = conn.execute("SELECT id FROM import_jobs WHERE ai_status='processing'").fetchall()
+    for row in interrupted_ai:
+        threading.Thread(target=lambda job_id=row["id"]: asyncio.run(process_ai_generation(job_id)), daemon=True).start()
 
 
 @app.get("/")
@@ -749,17 +777,10 @@ def process_import_job(job_id: str) -> None:
         except Exception as exc:
             with db() as conn:
                 conn.execute("UPDATE import_items SET status='error',error=? WHERE id=?", (str(exc)[:1000], item["id"]))
-        finally:
-            path.unlink(missing_ok=True)
         with db() as conn:
             pending = conn.execute("SELECT COUNT(*) FROM import_items WHERE job_id=? AND status IN ('queued','processing')", (job_id,)).fetchone()[0]
             if pending:
                 conn.execute("UPDATE import_jobs SET updated_at=? WHERE id=?", (utcnow(), job_id))
-    if job_dir.exists():
-        try:
-            job_dir.rmdir()
-        except OSError:
-            pass
     with db() as conn:
         failed = conn.execute("SELECT COUNT(*) FROM import_items WHERE job_id=? AND status='error'", (job_id,)).fetchone()[0]
         conn.execute("UPDATE import_jobs SET status=?,updated_at=? WHERE id=?", ("completed_with_errors" if failed else "completed", utcnow(), job_id))
@@ -819,8 +840,172 @@ async def edit_import_item(item_id: str, request: Request) -> dict[str, Any]:
     return {"ok": True}
 
 
+def draft_validation_errors(payload: dict[str, Any]) -> list[str]:
+    try:
+        clean_question(payload)
+    except HTTPException as exc:
+        return [str(exc.detail)]
+    if payload.get("needs_review"):
+        return [str(payload.get("review_note") or "AI 标记题目需要检查。")]
+    return []
+
+
+def normalize_duplicate(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().casefold()
+
+
+def question_duplicate_signature(payload: dict[str, Any]) -> str:
+    item = clean_question(payload)
+    options = sorted((normalize_duplicate(option["key"]), normalize_duplicate(option["text"])) for option in item["options"])
+    return json.dumps([item["kind"], normalize_duplicate(item["stem"]), options], ensure_ascii=False)
+
+
+def draft_is_duplicate(conn: sqlite3.Connection, bank_id: int, payload: dict[str, Any], exclude_id: str = "") -> bool:
+    candidates = conn.execute("SELECT id,kind,stem,options_json,answers_json FROM questions WHERE bank_id=?", (bank_id,)).fetchall()
+    signature = question_duplicate_signature(payload)
+    for row in candidates:
+        if row["id"] and exclude_id and row["id"] == exclude_id:
+            continue
+        if question_duplicate_signature({"kind": row["kind"], "stem": row["stem"],
+                                         "options": parse_json(row["options_json"], []),
+                                         "answers": parse_json(row["answers_json"], [])}) == signature:
+            return True
+    return False
+
+
+async def request_questions(settings: sqlite3.Row, key: str, text: str) -> list[dict[str, Any]]:
+    system_prompt = (
+        "You are a careful exam-question parser and subject expert. Input is OCR text from Japanese/English exam pages. "
+        "Extract every complete question, preserve code and options faithfully, infer the question type, and solve it. "
+        "Never omit required choice options. Do not invent missing text. If incomplete, set needs_review=true. "
+        "Return only JSON with a 'questions' array. Each item must have kind ('single','multiple','fill','short'), "
+        "stem, options (array of {key,text}), answers (array), explanation, needs_review (boolean), review_note. "
+        "Choice items require at least two nonempty options and valid answer keys; single-choice has exactly one answer."
+    )
+    url = settings["base_url"].rstrip("/") + "/chat/completions"
+    body = {"model": settings["model"], "messages": [{"role": "system", "content": system_prompt},
+             {"role": "user", "content": "Parse and solve these OCR question pages.\n\n" + text}]}
+    if settings["model"].lower().startswith(("gpt-6-", "gpt-6.")):
+        body["reasoning_effort"] = "medium"
+    else:
+        body["temperature"] = 0.15
+    async with httpx.AsyncClient(timeout=150) as client:
+        response = await client.post(url, headers={"Authorization": f"Bearer {key}"},
+                                     json={**body, "response_format": {"type": "json_object"}})
+        if response.status_code in (400, 422):
+            response = await client.post(url, headers={"Authorization": f"Bearer {key}"}, json=body)
+    if response.is_error:
+        raise RuntimeError(f"AI 接口返回 {response.status_code}: {response.text[:900]}")
+    try:
+        data = json.loads(strip_fence(response.json()["choices"][0]["message"]["content"]))
+        questions = data.get("questions", []) if isinstance(data, dict) else []
+        return [item for item in questions if isinstance(item, dict)] if isinstance(questions, list) else []
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError(f"无法解析 AI 返回内容：{exc}") from exc
+
+
+def recognize_item_again(job_id: str, item_id: str) -> None:
+    with db() as conn:
+        item = conn.execute("SELECT * FROM import_items WHERE id=? AND job_id=?", (item_id, job_id)).fetchone()
+    job_dir = UPLOAD_DIR / job_id
+    path = next(iter(job_dir.glob(f"{item['sort_order']:03d}-*")), None) if item else None
+    if path is None:
+        raise RuntimeError(f"找不到原图：{item['filename'] if item else item_id}")
+    with Image.open(path) as source:
+        image = ImageOps.exif_transpose(source).convert("RGB")
+        if image.width * image.height > 45_000_000:
+            image.thumbnail((7000, 7000))
+        text_value = pytesseract.image_to_string(image, lang="jpn+eng", config="--psm 6")
+    with db() as conn:
+        conn.execute("UPDATE import_items SET text=? WHERE id=?", (text_value.strip(), item_id))
+
+
+async def process_ai_generation(job_id: str) -> None:
+    try:
+        with db() as conn:
+            job = conn.execute("SELECT * FROM import_jobs WHERE id=?", (job_id,)).fetchone()
+            if not job:
+                return
+            selected = parse_json(job["ai_source_item_ids_json"], [])
+            marks = ",".join("?" for _ in selected)
+            items = conn.execute(f"SELECT * FROM import_items WHERE job_id=? AND id IN ({marks}) ORDER BY sort_order",
+                                 [job_id, *selected]).fetchall() if selected else []
+            settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
+        if not settings or not settings["api_key_ciphertext"]:
+            raise RuntimeError("请先在管理页配置 AI 地址、模型和 API Key。")
+        key = fernet().decrypt(settings["api_key_ciphertext"].encode()).decode()
+        groups = split_text_groups([(row["filename"], row["text"]) for row in items])
+        if not groups:
+            raise RuntimeError("所选识别页没有文字，请重新 OCR 或粘贴文字。")
+        for group_index, group in enumerate(groups):
+            questions = await request_questions(settings, key, group)
+            item_ids = [row["id"] for row in items]
+            draft_ids: list[str] = []
+            for index, question in enumerate(questions):
+                draft_id = uuid.uuid4().hex
+                errors = draft_validation_errors(question)
+                with db() as conn:
+                    conn.execute("INSERT INTO import_drafts(id,job_id,question_json,source_item_ids_json,validation_errors_json,status,attempts,sort_order) VALUES(?,?,?,?,?,?,?,?)",
+                                 (draft_id, job_id, json.dumps(question, ensure_ascii=False), json.dumps(item_ids),
+                                  json.dumps(errors, ensure_ascii=False), "invalid" if errors else "pending", 1,
+                                  group_index * 1000 + index))
+                draft_ids.append(draft_id)
+            with db() as conn:
+                total = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=? AND status IN ('pending','invalid')", (job_id,)).fetchone()[0]
+                processed = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=? AND status IN ('pending','duplicate')", (job_id,)).fetchone()[0]
+                conn.execute("UPDATE import_jobs SET ai_total=?,ai_processed=?,updated_at=? WHERE id=?", (total, processed, utcnow(), job_id))
+            malformed = [(idx, draft_id, q) for idx, (draft_id, q) in enumerate(zip(draft_ids, questions)) if draft_validation_errors(q)]
+            if malformed:
+                retry_text_parts: list[tuple[str, str]] = []
+                for item in items:
+                    if item["id"] in item_ids:
+                        try:
+                            await asyncio.to_thread(recognize_item_again, job_id, item["id"])
+                        except Exception:
+                            pass
+                        with db() as conn:
+                            refreshed = conn.execute("SELECT filename,text FROM import_items WHERE id=?", (item["id"],)).fetchone()
+                        if refreshed:
+                            retry_text_parts.append((refreshed["filename"], refreshed["text"]))
+                retry_groups = split_text_groups(retry_text_parts)
+                retry_questions = await request_questions(settings, key, retry_groups[min(group_index, len(retry_groups)-1)] if retry_groups else group)
+                for question_index, draft_id, _ in malformed:
+                    replacement = retry_questions[question_index] if question_index < len(retry_questions) else {}
+                    errors = draft_validation_errors(replacement) if replacement else ["重新识图并请求 AI 后仍未生成该题。"]
+                    with db() as conn:
+                        conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json=?,status=?,attempts=2 WHERE id=?",
+                                     (json.dumps(replacement, ensure_ascii=False), json.dumps(errors, ensure_ascii=False),
+                                      "invalid" if errors else "pending", draft_id))
+            with db() as conn:
+                drafts = conn.execute("SELECT id,question_json,status FROM import_drafts WHERE job_id=? ORDER BY sort_order", (job_id,)).fetchall()
+                seen: set[str] = set()
+                for draft in drafts:
+                    if draft["status"] != "pending":
+                        continue
+                    question = parse_json(draft["question_json"], {})
+                    try:
+                        signature = question_duplicate_signature(question)
+                    except HTTPException:
+                        continue
+                    if signature in seen or draft_is_duplicate(conn, job["bank_id"], question):
+                        conn.execute("UPDATE import_drafts SET status='duplicate',validation_errors_json=? WHERE id=?",
+                                     (json.dumps(["与目标题库或本次识别的其他题目重复。"], ensure_ascii=False), draft["id"]))
+                    else:
+                        seen.add(signature)
+                total = len(drafts)
+                processed = sum(1 for row in drafts if row["status"] in {"pending", "duplicate"})
+                conn.execute("UPDATE import_jobs SET ai_total=?,ai_processed=?,updated_at=? WHERE id=?", (total, processed, utcnow(), job_id))
+        with db() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM import_drafts WHERE job_id=?", (job_id,)).fetchone()[0]
+            conn.execute("UPDATE import_jobs SET ai_status='completed',ai_processed=ai_total,ai_total=?,ai_error='',updated_at=? WHERE id=?",
+                         (total, utcnow(), job_id))
+    except Exception as exc:
+        with db() as conn:
+            conn.execute("UPDATE import_jobs SET ai_status='error',ai_error=?,updated_at=? WHERE id=?", (str(exc)[:1500], utcnow(), job_id))
+
+
 @app.post("/api/import-jobs/{job_id}/generate")
-async def generate_import_questions(job_id: str, request: Request) -> dict[str, Any]:
+async def generate_import_questions(job_id: str, request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
     user, payload = require_user(request), await request.json()
     selected = [str(value) for value in payload.get("item_ids", [])]
     if not selected:
@@ -831,55 +1016,77 @@ async def generate_import_questions(job_id: str, request: Request) -> dict[str, 
             raise HTTPException(404, "导入任务不存在。")
         require_bank(conn, job["bank_id"], user["id"])
         placeholders = ",".join("?" for _ in selected)
-        items = conn.execute(f"SELECT * FROM import_items WHERE job_id=? AND id IN ({placeholders}) ORDER BY sort_order",
-                             [job_id, *selected]).fetchall()
+        items = conn.execute(f"SELECT * FROM import_items WHERE job_id=? AND id IN ({placeholders}) ORDER BY sort_order", [job_id, *selected]).fetchall()
+        if not items:
+            raise HTTPException(422, "没有可处理的识别页。")
         settings = conn.execute("SELECT * FROM ai_settings WHERE id=1").fetchone()
-    if not items:
-        raise HTTPException(422, "没有可处理的识别页。")
-    if not settings or not settings["api_key_ciphertext"]:
-        raise HTTPException(503, "请先让 root 在管理页配置 AI 地址、模型和 API Key。")
-    try:
-        key = fernet().decrypt(settings["api_key_ciphertext"].encode()).decode()
-    except InvalidToken:
-        raise HTTPException(503, "API Key 无法解密，请检查 API_KEY_ENCRYPTION_KEY 是否与首次启动时一致。")
-    groups = split_text_groups([(row["filename"], row["text"]) for row in items])
-    if not groups:
-        raise HTTPException(422, "所选识别页没有文字，请重新 OCR 或粘贴文字。")
-    system_prompt = (
-        "You are a careful exam-question parser and subject expert. Input is OCR text from Japanese/English exam pages. "
-        "Extract every complete question, preserve code and options faithfully, infer the question type, and solve it. "
-        "Do not invent missing text. If a question is incomplete or ambiguous, set needs_review=true and explain why. "
-        "Return only a JSON object with a 'questions' array. Each item must have: kind ('single','multiple','fill','short'), "
-        "stem (include code and the complete prompt), options (array of objects with key and text), answers (array of option keys "
-        "for choices or accepted text for fill/short answers), explanation, needs_review (boolean), review_note. "
-        "For programming questions, reason from the full code and state the correct result or compile/runtime behavior in the explanation."
-    )
-    extracted: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(timeout=150) as client:
-        for group in groups:
-            url = settings["base_url"].rstrip("/") + "/chat/completions"
-            body = {"model": settings["model"],
-                    "messages": [{"role": "system", "content": system_prompt},
-                                 {"role": "user", "content": "Parse and solve these OCR question pages.\n\n" + group}]}
-            if settings["model"].lower().startswith(("gpt-6-", "gpt-6.")):
-                body["reasoning_effort"] = "medium"
-            else:
-                body["temperature"] = 0.15
-            response = await client.post(url, headers={"Authorization": f"Bearer {key}"},
-                                         json={**body, "response_format": {"type": "json_object"}})
-            if response.status_code in (400, 422):
-                response = await client.post(url, headers={"Authorization": f"Bearer {key}"}, json=body)
-            if response.is_error:
-                raise HTTPException(502, f"AI 接口返回 {response.status_code}: {response.text[:900]}")
-            try:
-                content = response.json()["choices"][0]["message"]["content"]
-                data = json.loads(strip_fence(content))
-                questions = data.get("questions", []) if isinstance(data, dict) else []
-                if isinstance(questions, list):
-                    extracted.extend(item for item in questions if isinstance(item, dict))
-            except (ValueError, KeyError, IndexError, TypeError) as exc:
-                raise HTTPException(502, f"无法解析 AI 返回内容：{exc}")
-    return {"questions": extracted, "chunks": len(groups), "source_pages": len(items)}
+        if not settings or not settings["api_key_ciphertext"]:
+            raise HTTPException(503, "请先让 root 在管理页配置 AI 地址、模型和 API Key。")
+        if job["ai_status"] == "processing":
+            raise HTTPException(409, "此导入任务的 AI 处理仍在后台进行。")
+        conn.execute("UPDATE import_jobs SET ai_status='processing',ai_processed=0,ai_total=0,ai_error='',ai_source_item_ids_json=?,updated_at=? WHERE id=?",
+                     (json.dumps(selected), utcnow(), job_id))
+    background_tasks.add_task(process_ai_generation, job_id)
+    return {"status": "processing"}
+
+
+def public_draft(row: sqlite3.Row) -> dict[str, Any]:
+    return {"id": row["id"], "question": parse_json(row["question_json"], {}),
+            "errors": parse_json(row["validation_errors_json"], []), "status": row["status"], "attempts": row["attempts"]}
+
+
+@app.get("/api/import-jobs/{job_id}/ai-status")
+def get_ai_status(job_id: str, request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    with db() as conn:
+        job = conn.execute("SELECT * FROM import_jobs WHERE id=? AND user_id=?", (job_id, user["id"])).fetchone()
+        if not job:
+            raise HTTPException(404, "导入任务不存在。")
+        drafts = conn.execute("SELECT * FROM import_drafts WHERE job_id=? AND status!='imported' ORDER BY sort_order", (job_id,)).fetchall()
+    return {"status": job["ai_status"], "processed": job["ai_processed"], "total": job["ai_total"],
+            "error": job["ai_error"], "drafts": [public_draft(row) for row in drafts]}
+
+
+@app.put("/api/import-drafts/{draft_id}")
+async def update_import_draft(draft_id: str, request: Request) -> dict[str, Any]:
+    user, payload = require_user(request), await request.json()
+    item = clean_question(payload)
+    with db() as conn:
+        row = conn.execute("SELECT d.* FROM import_drafts d JOIN import_jobs j ON j.id=d.job_id WHERE d.id=? AND j.user_id=?", (draft_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "AI 草稿不存在。")
+        if draft_is_duplicate(conn, conn.execute("SELECT bank_id FROM import_jobs WHERE id=?", (row["job_id"],)).fetchone()["bank_id"], item):
+            raise HTTPException(409, "此题与目标题库中的题目重复，不能导入。")
+        conn.execute("UPDATE import_drafts SET question_json=?,validation_errors_json='[]',status='pending' WHERE id=?",
+                     (json.dumps(item, ensure_ascii=False), draft_id))
+        updated = conn.execute("SELECT * FROM import_drafts WHERE id=?", (draft_id,)).fetchone()
+    return public_draft(updated)
+
+
+@app.post("/api/import-drafts/{draft_id}/import")
+def import_single_draft(draft_id: str, request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    duplicate = False
+    with db() as conn:
+        row = conn.execute("SELECT d.*,j.bank_id FROM import_drafts d JOIN import_jobs j ON j.id=d.job_id WHERE d.id=? AND j.user_id=?", (draft_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "AI 草稿不存在。")
+        if row["status"] != "pending":
+            raise HTTPException(422, "该草稿格式错误或重复，不能导入。")
+        question = parse_json(row["question_json"], {})
+        require_bank(conn, row["bank_id"], user["id"])
+        if draft_is_duplicate(conn, row["bank_id"], question):
+            conn.execute("UPDATE import_drafts SET status='duplicate',validation_errors_json=? WHERE id=?",
+                         (json.dumps(["与目标题库中的题目重复。"], ensure_ascii=False), draft_id))
+            duplicate = True
+        else:
+            qid = create_question(conn, row["bank_id"], {**question, "source": "ocr_ai"})
+            conn.execute("DELETE FROM import_drafts WHERE id=?", (draft_id,))
+            conn.execute("UPDATE banks SET updated_at=? WHERE id=?", (utcnow(), row["bank_id"]))
+            result = question_public(conn.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone(), True)
+    if duplicate:
+        raise HTTPException(409, "此题与目标题库中的题目重复。")
+    return result
 
 
 @app.exception_handler(HTTPException)
