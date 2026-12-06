@@ -116,6 +116,12 @@ def init_db() -> None:
                 last_attempt_at TEXT,
                 PRIMARY KEY(user_id, question_id)
             );
+            CREATE TABLE IF NOT EXISTS wrong_question_dismissals (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+                dismissed_at TEXT NOT NULL,
+                PRIMARY KEY(user_id, question_id)
+            );
             CREATE TABLE IF NOT EXISTS practice_sessions (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 bank_ids_json TEXT NOT NULL,
@@ -529,7 +535,7 @@ def dashboard(request: Request) -> dict[str, Any]:
     with db() as conn:
         banks = conn.execute("SELECT COUNT(*) FROM banks WHERE user_id=?", (user["id"],)).fetchone()[0]
         questions = conn.execute("SELECT COUNT(*) FROM questions q JOIN banks b ON b.id=q.bank_id WHERE b.user_id=?", (user["id"],)).fetchone()[0]
-        stats = conn.execute("SELECT COALESCE(SUM(attempts),0),COALESCE(SUM(CASE WHEN wrong_count>0 THEN 1 ELSE 0 END),0) FROM attempts WHERE user_id=?", (user["id"],)).fetchone()
+        stats = conn.execute("SELECT COALESCE(SUM(a.attempts),0),COALESCE(SUM(CASE WHEN a.wrong_count>0 AND NOT EXISTS(SELECT 1 FROM wrong_question_dismissals d WHERE d.user_id=a.user_id AND d.question_id=a.question_id) THEN 1 ELSE 0 END),0) FROM attempts a WHERE a.user_id=?", (user["id"],)).fetchone()
         imports = conn.execute("SELECT COUNT(*) FROM import_jobs WHERE user_id=? AND status IN ('queued','processing')", (user["id"],)).fetchone()[0]
     return {"banks": banks, "questions": questions, "attempts": stats[0], "wrong": stats[1], "active_imports": imports}
 
@@ -602,6 +608,7 @@ def list_wrong_questions(request: Request) -> list[dict[str, Any]]:
             "FROM questions q JOIN banks b ON b.id=q.bank_id "
             "JOIN attempts a ON a.question_id=q.id AND a.user_id=? "
             "WHERE b.user_id=? AND a.wrong_count>0 "
+            "AND NOT EXISTS(SELECT 1 FROM wrong_question_dismissals d WHERE d.user_id=a.user_id AND d.question_id=q.id) "
             "ORDER BY a.wrong_count DESC,a.last_attempt_at DESC,q.id",
             (user["id"], user["id"]),
         ).fetchall()
@@ -612,6 +619,24 @@ def list_wrong_questions(request: Request) -> list[dict[str, Any]]:
         question["stats"] = {key: row[key] for key in ("attempts", "wrong_count", "correct_streak")}
         result.append(question)
     return result
+
+
+@app.delete("/api/practice/wrong-questions/{question_id}")
+def dismiss_wrong_question(question_id: int, request: Request) -> dict[str, bool]:
+    user = require_user(request)
+    with db() as conn:
+        owned = conn.execute(
+            "SELECT q.id FROM questions q JOIN banks b ON b.id=q.bank_id WHERE q.id=? AND b.user_id=?",
+            (question_id, user["id"]),
+        ).fetchone()
+        if not owned:
+            raise HTTPException(404, "题目不存在。")
+        conn.execute(
+            "INSERT INTO wrong_question_dismissals(user_id,question_id,dismissed_at) VALUES(?,?,?) "
+            "ON CONFLICT(user_id,question_id) DO UPDATE SET dismissed_at=excluded.dismissed_at",
+            (user["id"], question_id, utcnow()),
+        )
+    return {"ok": True}
 
 
 @app.post("/api/banks/{bank_id}/questions")
@@ -683,15 +708,21 @@ async def practice_next(request: Request) -> dict[str, Any]:
             raise HTTPException(404, "所选题库不存在。")
         query = f"SELECT q.* FROM questions q WHERE q.bank_id IN ({','.join('?' for _ in safe_ids)})"
         params: list[Any] = list(safe_ids)
-        if mode == "wrong_sequential":
+        wrong_modes = ("wrong_sequential", "wrong_random")
+        if mode in wrong_modes:
             query += " AND EXISTS(SELECT 1 FROM attempts a WHERE a.user_id=? AND a.question_id=q.id AND a.wrong_count>0)"
             params.append(user["id"])
+            query += " AND NOT EXISTS(SELECT 1 FROM wrong_question_dismissals d WHERE d.user_id=? AND d.question_id=q.id)"
+            params.append(user["id"])
+        base_query, base_params = query, list(params)
         if excluded:
             query += f" AND q.id NOT IN ({','.join('?' for _ in excluded)})"
             params.extend(excluded)
         query += " ORDER BY q.id"
         rows = conn.execute(query, params).fetchall()
-        if not rows and excluded and mode != "wrong_sequential":
+        if not rows and excluded and mode == "wrong_random":
+            rows = conn.execute(base_query + " ORDER BY q.id", base_params).fetchall()
+        elif not rows and excluded and mode != "wrong_sequential":
             rows = conn.execute(f"SELECT * FROM questions WHERE bank_id IN ({','.join('?' for _ in safe_ids)}) ORDER BY id", safe_ids).fetchall()
         if not rows:
             count = max(0, int(payload.get("count", 0)))
@@ -774,6 +805,8 @@ async def practice_submit(request: Request) -> dict[str, Any]:
         streak = ((existing["correct_streak"] if existing else 0) + 1) if correct else 0
         conn.execute("INSERT INTO attempts(user_id,question_id,attempts,correct_count,wrong_count,correct_streak,last_attempt_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,correct_count=excluded.correct_count,wrong_count=excluded.wrong_count,correct_streak=excluded.correct_streak,last_attempt_at=excluded.last_attempt_at",
                      (user["id"], question_id, attempts, correct_count, wrong_count, streak, utcnow()))
+        if not correct:
+            conn.execute("DELETE FROM wrong_question_dismissals WHERE user_id=? AND question_id=?", (user["id"], question_id))
         translations = {lang: str(row[f"explanation_{lang}"] or "") for lang in ("zh", "ja", "en")}
         result = {"correct": correct, "answers": expected, "explanation": translations.get(user["explanation_language"]) or row["explanation"],
                   "explanations": translations,
@@ -798,6 +831,7 @@ async def practice_reveal(request: Request) -> dict[str, Any]:
                          "ON CONFLICT(user_id,question_id) DO UPDATE SET attempts=excluded.attempts,wrong_count=excluded.wrong_count,correct_streak=0,last_attempt_at=excluded.last_attempt_at",
                          (user["id"], row["id"], attempts, stats["correct_count"] if stats else 0,
                           wrong_count, utcnow()))
+            conn.execute("DELETE FROM wrong_question_dismissals WHERE user_id=? AND question_id=?", (user["id"], row["id"]))
             translations = {lang: str(row[f"explanation_{lang}"] or "") for lang in ("zh", "ja", "en")}
             result = {"correct": False, "revealed": True, "answers": parse_json(row["answers_json"], []),
                       "explanation": translations.get(user["explanation_language"]) or row["explanation"],
