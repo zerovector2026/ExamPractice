@@ -73,7 +73,7 @@ const uiObserver = new MutationObserver((records) => {
   if (records.some((record) => record.target !== document.body && !record.target.closest?.("#ui-language-toggle"))) translateUi(document.body);
 });
 uiObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-function uiLanguageLabel(language) { return ({ zh: "界面：中文", en: "UI: English", ja: "UI: 日本語" })[language] || "UI: English"; }
+function uiLanguageLabel(language) { return ({ zh: "Language: 中文", en: "Language: English", ja: "Language: 日本語" })[language] || "Language: English"; }
 function explanationButtonLabel(language) {
   const labels = { zh: { zh: "解析：中文", ja: "解析：日本語", en: "解析：English" },
     en: { zh: "Explanation: Chinese", ja: "Explanation: Japanese", en: "Explanation: English" },
