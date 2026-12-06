@@ -529,7 +529,7 @@ def dashboard(request: Request) -> dict[str, Any]:
     with db() as conn:
         banks = conn.execute("SELECT COUNT(*) FROM banks WHERE user_id=?", (user["id"],)).fetchone()[0]
         questions = conn.execute("SELECT COUNT(*) FROM questions q JOIN banks b ON b.id=q.bank_id WHERE b.user_id=?", (user["id"],)).fetchone()[0]
-        stats = conn.execute("SELECT COALESCE(SUM(attempts),0),COALESCE(SUM(wrong_count),0) FROM attempts WHERE user_id=?", (user["id"],)).fetchone()
+        stats = conn.execute("SELECT COALESCE(SUM(attempts),0),COALESCE(SUM(CASE WHEN wrong_count>0 THEN 1 ELSE 0 END),0) FROM attempts WHERE user_id=?", (user["id"],)).fetchone()
         imports = conn.execute("SELECT COUNT(*) FROM import_jobs WHERE user_id=? AND status IN ('queued','processing')", (user["id"],)).fetchone()[0]
     return {"banks": banks, "questions": questions, "attempts": stats[0], "wrong": stats[1], "active_imports": imports}
 
@@ -591,6 +591,27 @@ def list_questions(bank_id: int, request: Request, q: str = "") -> list[dict[str
         rows = conn.execute("SELECT * FROM questions WHERE bank_id=? AND (?='' OR stem LIKE ? OR explanation LIKE ? OR explanation_zh LIKE ? OR explanation_ja LIKE ? OR explanation_en LIKE ?) ORDER BY id",
                             (bank_id, q, pattern, pattern, pattern, pattern, pattern)).fetchall()
     return [question_public(row, True) for row in rows]
+
+
+@app.get("/api/practice/wrong-questions")
+def list_wrong_questions(request: Request) -> list[dict[str, Any]]:
+    user = require_user(request)
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT q.*,b.title AS bank_title,a.attempts,a.wrong_count,a.correct_streak "
+            "FROM questions q JOIN banks b ON b.id=q.bank_id "
+            "JOIN attempts a ON a.question_id=q.id AND a.user_id=? "
+            "WHERE b.user_id=? AND a.wrong_count>0 "
+            "ORDER BY a.wrong_count DESC,a.last_attempt_at DESC,q.id",
+            (user["id"], user["id"]),
+        ).fetchall()
+    result = []
+    for row in rows:
+        question = question_public(row, True)
+        question["bank_title"] = row["bank_title"]
+        question["stats"] = {key: row[key] for key in ("attempts", "wrong_count", "correct_streak")}
+        result.append(question)
+    return result
 
 
 @app.post("/api/banks/{bank_id}/questions")
@@ -662,12 +683,15 @@ async def practice_next(request: Request) -> dict[str, Any]:
             raise HTTPException(404, "所选题库不存在。")
         query = f"SELECT q.* FROM questions q WHERE q.bank_id IN ({','.join('?' for _ in safe_ids)})"
         params: list[Any] = list(safe_ids)
+        if mode == "wrong_sequential":
+            query += " AND EXISTS(SELECT 1 FROM attempts a WHERE a.user_id=? AND a.question_id=q.id AND a.wrong_count>0)"
+            params.append(user["id"])
         if excluded:
             query += f" AND q.id NOT IN ({','.join('?' for _ in excluded)})"
             params.extend(excluded)
         query += " ORDER BY q.id"
         rows = conn.execute(query, params).fetchall()
-        if not rows and excluded:
+        if not rows and excluded and mode != "wrong_sequential":
             rows = conn.execute(f"SELECT * FROM questions WHERE bank_id IN ({','.join('?' for _ in safe_ids)}) ORDER BY id", safe_ids).fetchall()
         if not rows:
             count = max(0, int(payload.get("count", 0)))
@@ -675,7 +699,7 @@ async def practice_next(request: Request) -> dict[str, Any]:
                          "ON CONFLICT(user_id) DO UPDATE SET bank_ids_json=excluded.bank_ids_json,mode=excluded.mode,seen_json=excluded.seen_json,current_question_id=NULL,current_result_json='',question_count=excluded.question_count,updated_at=excluded.updated_at",
                          (user["id"], json.dumps(safe_ids), mode, json.dumps(excluded), count, utcnow()))
             return {"question": None}
-        if mode == "sequential":
+        if mode == "sequential" or mode == "wrong_sequential":
             selected = rows[0]
         else:
             ids = [row["id"] for row in rows]

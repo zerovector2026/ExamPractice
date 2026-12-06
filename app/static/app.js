@@ -46,7 +46,7 @@ const uiExtraLabels = {
   "识别文字已清理。": ["Recognized text cleared.", "認識テキストを削除しました。"], "题库已删除。": ["Bank deleted.", "問題集を削除しました。"], "用户已删除。": ["User deleted.", "ユーザーを削除しました。"], "新用户已创建。": ["User created.", "ユーザーを作成しました。"], "AI 设置已加密保存。": ["AI settings encrypted and saved.", "AI 設定を暗号化して保存しました。"], "密码已更新。": ["Password updated.", "パスワードを更新しました。"], "AI 复核通过，可以导入。": ["AI review passed. Ready to import.", "AI の確認に合格しました。取り込めます。"], "AI 复核后发现重复，不能导入。": ["AI review found a duplicate. Import is blocked.", "AI の確認で重複が見つかったため、取り込めません。"], "请先登录。": ["Please sign in first.", "先にログインしてください。"], "登录已过期，请重新登录。": ["Your session expired. Please sign in again.", "セッションの有効期限が切れました。再度ログインしてください。"], "用户名或密码错误。": ["Incorrect username or password.", "ユーザー名またはパスワードが違います。"], "题目已直接保存并通过格式检查，可加入题库。": ["The question was saved and passed format checks. It can be added to the bank.", "問題を保存し、形式チェックに合格しました。問題集に追加できます。"], "内容没有变化，题目状态保持不变。": ["No changes detected. The question status is unchanged.", "変更がないため、問題の状態はそのままです。"], "当前题目格式错误或重复，不能导入。": ["This question has an invalid format or is a duplicate and cannot be imported.", "形式エラーまたは重複のため、この問題は取り込めません。"], "至少选择两页才能合并。": ["Select at least two pages to merge.", "結合するには2ページ以上選択してください。"], "至少选择一个已识别页面。": ["Select at least one recognized page.", "認識済みページを1つ以上選択してください。"], "先填写或选择一个答案。": ["Enter or select an answer first.", "先に解答を入力または選択してください。"], "已经是最后一道报错题。": ["This is the last error question.", "最後のエラー問題です。"], "已经是第一道报错题。": ["This is the first error question.", "最初のエラー問題です。"]
 };
 const uiMoreLabels = {
-  "题序 · ExamPractice": ["ExamPractice · Study", "ExamPractice · 学習"], "题序": ["Study Desk", "問題ノート"], "＋ 新建题库": ["＋ New bank", "＋ 問題集を作成"], "＋ 添加题目": ["＋ Add question", "＋ 問題を追加"], "＋ 添加第一道题": ["＋ Add first question", "＋ 最初の問題を追加"], "⇧ 导入截图": ["⇧ Import images", "⇧ 画像を取り込む"], "刷题": ["Practice", "問題演習"], "单选": ["Single choice", "単一選択"], "多选": ["Multiple choice", "複数選択"], "填空": ["Fill in the blank", "穴埋め"], "简答": ["Short answer", "短答"], "AI 题目处理中（0/0）": ["AI processing questions (0/0)", "AI 問題処理中（0/0）"], "图片识别 + AI 草稿": ["Image OCR + AI drafts", "画像 OCR + AI 下書き"],
+  "题序 · ExamPractice": ["ExamPractice · Study", "ExamPractice · 学習"], "题序": ["Study Desk", "問題ノート"], "＋ 新建题库": ["＋ New bank", "＋ 問題集を作成"], "＋ 添加题目": ["＋ Add question", "＋ 問題を追加"], "＋ 添加第一道题": ["＋ Add first question", "＋ 最初の問題を追加"], "⇧ 导入截图": ["⇧ Import images", "⇧ 画像を取り込む"], "刷题": ["Practice", "問題演習"], "单选": ["Single choice", "単一選択"], "多选": ["Multiple choice", "複数選択"], "填空": ["Fill in the blank", "穴埋め"], "简答": ["Short answer", "短答"], "错题本": ["Wrong questions", "間違えた問題"], "查看错题本": ["Open wrong questions", "間違えた問題を確認"], "点击查看错题本": ["Click to open wrong questions", "クリックして間違えた問題を確認"], "错题本 · 按顺序": ["Wrong questions · In order", "間違えた問題 · 順番に"], "还没有错题": ["No missed questions yet", "間違えた問題はありません"], "答错的题目会自动出现在这里。": ["Questions you miss appear here automatically.", "間違えた問題がここに自動で表示されます。"], "题库：": ["Bank: ", "問題集："], "错题本中的题目已全部刷完。": ["You have reviewed every question in the wrong-question notebook.", "間違えた問題をすべて演習しました。"], "返回错题本": ["Back to wrong questions", "間違えた問題に戻る"], "AI 题目处理中（0/0）": ["AI processing questions (0/0)", "AI 問題処理中（0/0）"], "图片识别 + AI 草稿": ["Image OCR + AI drafts", "画像 OCR + AI 下書き"],
   "密码": ["Password", "パスワード"], "修改登录密码": ["Change password", "ログインパスワードを変更"], "管理员": ["Administrator", "管理者"], "成员": ["Member", "メンバー"],
   "上一个报错题": ["Previous error", "前のエラー問題"], "下一个报错题": ["Next error", "次のエラー問題"], "搜索题库": ["Search banks", "問題集を検索"], "搜索题干、答案解析或代码": ["Search questions, answers, explanations, or code", "問題文・解答・解説・コードを検索"],
   "A|选项内容": ["A|Option text", "A|選択肢"], "例如：Java SE 练习": ["e.g. Java SE practice", "例：Java SE の練習"], "。填空与简答题可留空。": [". Leave blank for fill-in and short-answer questions.", "。穴埋め・短答問題では空欄のままで構いません。"],
@@ -80,9 +80,9 @@ function translateUiText(source, language = state.uiLanguage) {
   ];
   for (const [regex, replacement] of patterns) value = value.replace(regex, replacement);
   const extraPatterns = language === "en" ? [
-    [/^本次已刷 (\d+) 题，进度已保存。$/, "$1 questions practiced this session. Progress saved."], [/^更新于 (.*)$/, "Updated $1"], [/^请求失败 \((\d+)\)$/, "Request failed ($1)"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "Received $1 images. Recognizing locally…"], [/^正在识别 (\d+) \/ (\d+) 张图片…$/, "Recognizing $1 / $2 images…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2 images processed"], [/^(.+) · (\d+) 张图片$/, "$1 · $2 images"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI results · $1 questions to review"], [/^一键加入题库（(\d+)）$/, "Add all to bank ($1)"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "Ask AI to create questions and answers ($1/$2)"], [/^成功加入 (\d+) 道题目；未成功的仍保留在页面。$/, "Added $1 questions. Items that were not added remain here."], [/^检查未通过：(.*)$/, "Review failed: $1"], [/^仍未通过：(.*)$/, "Still needs fixes: $1"], [/^root 管理员$/, "Root administrator"], [/^学习成员$/, "Member"]
+    [/^本次已刷 (\d+) 题，进度已保存。$/, "$1 questions practiced this session. Progress saved."], [/^共 (\d+) 道待强化错题$/, "$1 questions to review"], [/^答错 (\d+) 次$/, "Missed $1 times"], [/^题库：(.*)$/, "Bank: $1"], [/^更新于 (.*)$/, "Updated $1"], [/^请求失败 \((\d+)\)$/, "Request failed ($1)"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "Received $1 images. Recognizing locally…"], [/^正在识别 (\d+) \/ (\d+) 张图片…$/, "Recognizing $1 / $2 images…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2 images processed"], [/^(.+) · (\d+) 张图片$/, "$1 · $2 images"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI results · $1 questions to review"], [/^一键加入题库（(\d+)）$/, "Add all to bank ($1)"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "Ask AI to create questions and answers ($1/$2)"], [/^成功加入 (\d+) 道题目；未成功的仍保留在页面。$/, "Added $1 questions. Items that were not added remain here."], [/^检查未通过：(.*)$/, "Review failed: $1"], [/^仍未通过：(.*)$/, "Still needs fixes: $1"], [/^root 管理员$/, "Root administrator"], [/^学习成员$/, "Member"]
   ] : [
-    [/^本次已刷 (\d+) 题，进度已保存。$/, "今回$1問を演習しました。進捗を保存しました。"], [/^更新于 (.*)$/, "更新：$1"], [/^请求失败 \((\d+)\)$/, "リクエスト失敗（$1）"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "$1枚を受信しました。ローカルで認識中…"], [/^正在识别 (\d+) \/ (\d+) 张图片…$/, "$1 / $2枚を認識中…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2枚を処理済み"], [/^(.+) · (\d+) 张图片$/, "$1 · $2枚"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI 認識結果 · $1問を確認"], [/^一键加入题库（(\d+)）$/, "問題集に一括追加（$1）"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "AIで問題と解答を作成（$1/$2）"], [/^成功加入 (\d+) 道题目；未成功的仍保留在页面。$/, "$1問を追加しました。追加されなかった問題はここに残っています。"], [/^检查未通过：(.*)$/, "確認失敗：$1"], [/^仍未通过：(.*)$/, "未解決：$1"], [/^root 管理员$/, "root 管理者"], [/^学习成员$/, "学習メンバー"]
+    [/^本次已刷 (\d+) 题，进度已保存。$/, "今回$1問を演習しました。進捗を保存しました。"], [/^共 (\d+) 道待强化错题$/, "復習が必要な問題：$1問"], [/^答错 (\d+) 次$/, "間違い$1回"], [/^题库：(.*)$/, "問題集：$1"], [/^更新于 (.*)$/, "更新：$1"], [/^请求失败 \((\d+)\)$/, "リクエスト失敗（$1）"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "$1枚を受信しました。ローカルで認識中…"], [/^正在识别 (\d+) \/ (\d+) 张图片…$/, "$1 / $2枚を認識中…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2枚を処理済み"], [/^(.+) · (\d+) 张图片$/, "$1 · $2枚"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI 認識結果 · $1問を確認"], [/^一键加入题库（(\d+)）$/, "問題集に一括追加（$1）"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "AIで問題と解答を作成（$1/$2）"], [/^成功加入 (\d+) 道题目；未成功的仍保留在页面。$/, "$1問を追加しました。追加されなかった問題はここに残っています。"], [/^检查未通过：(.*)$/, "確認失敗：$1"], [/^仍未通过：(.*)$/, "未解決：$1"], [/^root 管理员$/, "root 管理者"], [/^学习成员$/, "学習メンバー"]
   ];
   for (const [regex, replacement] of extraPatterns) value = value.replace(regex, replacement);
   return value;
@@ -298,11 +298,20 @@ async function renderHome() {
       <section class="stats-grid"><div class="stat-card"><div class="stat-top"><span>我的题库</span><span class="stat-icon">▤</span></div><div class="stat-value">${stats.banks}</div><div class="stat-sub">已整理的学习集合</div></div>
       <div class="stat-card"><div class="stat-top"><span>收录题目</span><span class="stat-icon">✳</span></div><div class="stat-value">${stats.questions}</div><div class="stat-sub">持续积累，随时练习</div></div>
       <div class="stat-card"><div class="stat-top"><span>答题次数</span><span class="stat-icon">↗</span></div><div class="stat-value">${stats.attempts}</div><div class="stat-sub">包含正确和错误记录</div></div>
-      <div class="stat-card"><div class="stat-top"><span>待强化错题</span><span class="stat-icon">⌁</span></div><div class="stat-value">${stats.wrong}</div><div class="stat-sub">随机练习会优先抽到</div></div></section>
+       <button class="stat-card stat-card-link" data-action="wrongbook" aria-label="查看错题本"><div class="stat-top"><span class="clickable-stat-label">待强化错题 <span aria-hidden="true">↗</span></span><span class="stat-icon">⌁</span></div><div class="stat-value">${stats.wrong}</div><div class="stat-sub">点击查看错题本</div></button></section>
       <div class="section-heading"><h2>最近的题库</h2><button class="text-link" data-action="nav-banks">查看全部 →</button></div>
       <div class="bank-grid">${state.banks.slice(0, 6).map((bank) => bankCard(bank, false)).join("")}</div>
       ${state.banks.length ? `<div class="practice-cta"><button class="button primary" data-action="choose-practice">选择题库，开始错题强化 <span>→</span></button></div>` : emptyState("先创建一个题库", "你可以手动录入，也可以一次导入多张题目截图。", `<button class="button primary" data-action="new-bank">新建题库</button>`)}
       ${stats.active_imports ? `<p class="muted" style="font-size:11px;margin-top:18px">有 ${stats.active_imports} 个图片识别任务正在进行。</p>` : ""}`;
+  } catch (error) { toast(error.message); }
+}
+async function renderWrongBook() {
+  setView("wrongbook", "错题本");
+  try {
+    const questions = await api("/api/practice/wrong-questions");
+    const canPractice = questions.length > 0;
+    $("#view").innerHTML = `<div class="page-heading"><div><p class="eyebrow">WRONG QUESTION REVIEW</p><h1>错题本</h1><p>共 ${questions.length} 道待强化错题</p></div><div class="heading-actions"><button class="button primary" data-action="wrongbook-sequential" ${canPractice ? "" : "disabled"}>按顺序刷题 <span>→</span></button></div></div>
+      <div class="question-list">${canPractice ? questions.map((question) => questionRow(question, true)).join("") : emptyState("还没有错题", "答错的题目会自动出现在这里。")}</div>`;
   } catch (error) { toast(error.message); }
 }
 async function renderBanks() {
@@ -316,6 +325,12 @@ async function renderBanks() {
     $("#bank-grid").innerHTML = found.length ? found.map((bank) => bankCard(bank, false)).join("") : emptyState("没有匹配的题库", "试试其他搜索词，或创建一个新题库。");
   };
   $("#bank-search").addEventListener("input", filter); filter();
+}
+async function startWrongBookPractice() {
+  await refreshBanks();
+  const bankIds = state.banks.map((bank) => bank.id);
+  if (!bankIds.length) { toast("先创建一个题库"); return; }
+  await startPractice(bankIds, "wrong_sequential");
 }
 function typeName(kind) { return ({ single: "单选", multiple: "多选", fill: "填空", short: "简答" })[kind] || kind; }
 function optionsText(options) { return (options || []).map((option) => `${option.key}|${option.text}`).join("\n"); }
@@ -340,10 +355,12 @@ async function renderBank(bankId, searchTerm = "") {
     }, 220);
   });
 }
-function questionRow(question) {
+function questionRow(question, wrongBook = false) {
   const options = question.options.length ? `<div class="question-options">${question.options.map((option) => `<div><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</div>`).join("")}</div>` : "";
   const explanation = localizedExplanation(question);
-  return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span></div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${explanation ? `<div class="field-hint">解析：${escapeHtml(explanation)}</div>` : ""}<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div></article>`;
+  const wrongStats = wrongBook ? `<span>题库：${escapeHtml(question.bank_title)}</span><span>答错 ${question.stats.wrong_count} 次</span>` : "";
+  const actions = wrongBook ? "" : `<div class="question-actions"><button class="mini-button" data-action="edit-question" data-id="${question.id}">编辑</button><button class="mini-button delete" data-action="delete-question" data-id="${question.id}">删除</button></div>`;
+  return `<article class="question-row"><div class="question-row-top"><span class="type-pill">${typeName(question.kind)}</span><span>题目 ${question.id}</span><span>·</span><span>${question.source === "ocr_ai" ? "图片导入" : "手动录入"}</span>${wrongStats}</div><h3>${escapeHtml(question.stem)}</h3>${options}<div class="question-answer">正确答案：${escapeHtml(answersText(question.answers))}</div>${explanation ? `<div class="field-hint">解析：${escapeHtml(explanation)}</div>` : ""}${actions}</article>`;
 }
 function openQuestionEditor(bankId, question = null, draftIndex = null, draftMode = null) {
   const form = $("#question-form"); form.reset();
@@ -407,13 +424,15 @@ function renderPracticeQuestion(result = null) {
   const session = state.session, q = session.question;
   session.result = result;
   if (!q) {
-    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">SESSION COMPLETE</p><h1>暂时没有可出的题目。</h1><p>本次已刷 ${session.count} 题，进度已保存。</p></div></div><button class="button primary" data-action="end-practice">返回总览</button></div>`; return;
+    const wrongBookComplete = session.mode === "wrong_sequential";
+    $("#view").innerHTML = `<div class="practice-layout"><div class="page-heading"><div><p class="eyebrow">SESSION COMPLETE</p><h1>${wrongBookComplete ? "错题本中的题目已全部刷完。" : "暂时没有可出的题目。"}</h1><p>本次已刷 ${session.count} 题，进度已保存。</p></div></div><button class="button primary" data-action="${wrongBookComplete ? "end-wrong-practice" : "end-practice"}">${wrongBookComplete ? "返回错题本" : "返回总览"}</button></div>`; return;
   }
   const kindLabel = typeName(q.kind);
   const controls = q.kind === "single" || q.kind === "multiple" ? `<div class="practice-options">${q.options.map((option) => `<label class="answer-option"><input type="${q.kind === "single" ? "radio" : "checkbox"}" name="answer-choice" value="${escapeHtml(option.key)}"><span><b>${escapeHtml(option.key)}.</b> ${escapeHtml(option.text)}</span></label>`).join("")}</div>` : `<label class="practice-answer-input">${q.kind === "fill" ? "填写答案（多个空请按顺序换行填写）" : "输入你的答案"}<textarea id="free-answer" class="practice-input" placeholder="在这里写下答案…"></textarea></label>`;
   const explanation = localizedExplanation(result);
   const answerMarkup = result ? `<div class="answer-result ${result.correct || result.revealed ? "" : "incorrect"}"><h3>${result.correct ? "✓ 回答正确" : result.revealed ? "已显示答案" : "再记住这一题"}</h3><p><strong>正确答案：</strong>${escapeHtml(answersText(result.answers))}</p>${explanation ? `<p><strong>解析：</strong>${escapeHtml(explanation)}</p>` : ""}<p class="field-hint">答错 ${result.stats.wrong_count} 次 · 连续答对 ${result.stats.correct_streak} 次</p></div>` : "";
-  $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${session.mode === "random" ? "错题优先 · 加权随机" : "按题目顺序"}</span><span class="practice-progress">已刷 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><div class="practice-toolbar-actions"><div class="practice-font-controls"><button class="mini-button" data-action="font-down" aria-label="缩小题目字体">A−</button><span>${state.practiceFontSize}</span><button class="mini-button" data-action="font-up" aria-label="放大题目字体">A+</button></div><button class="mini-button" data-action="end-practice">结束练习</button></div></div>
+  const modeLabel = session.mode === "random" ? "错题优先 · 加权随机" : session.mode === "wrong_sequential" ? "错题本 · 按顺序" : "按题目顺序";
+  $("#view").innerHTML = `<div class="practice-layout"><div class="practice-toolbar"><span class="tag">${modeLabel}</span><span class="practice-progress">已刷 ${session.count} 题 · ${escapeHtml(q.bank_title)}</span><div class="practice-toolbar-actions"><div class="practice-font-controls"><button class="mini-button" data-action="font-down" aria-label="缩小题目字体">A−</button><span>${state.practiceFontSize}</span><button class="mini-button" data-action="font-up" aria-label="放大题目字体">A+</button></div><button class="mini-button" data-action="end-practice">结束练习</button></div></div>
     <article class="practice-card" style="--practice-font-size:${state.practiceFontSize}px"><div class="practice-topline"><span class="type-pill">${kindLabel}</span><span class="practice-question-no">题目 ${q.id}</span></div><div class="question-stem-panel"><div class="practice-stem">${formatQuestionStem(q.stem)}</div></div>${controls}${answerMarkup}
       <div class="practice-footer">${result ? `<span class="field-hint">错题权重会随答对次数逐渐降低。</span>` : `<button class="button ghost" data-action="reveal-answer">显示答案</button><button class="button primary" data-action="submit-answer">提交答案 <span>→</span></button>`}${result ? `<button class="button primary" data-action="next-question">下一题 <span>→</span></button>` : ""}</div></article></div>`;
 }
@@ -633,6 +652,8 @@ $("#view").addEventListener("click", async (event) => {
   const action = button.dataset.action, id = Number(button.dataset.id);
   try {
     if (action === "new-bank") openBankDialog();
+    else if (action === "wrongbook") renderWrongBook();
+    else if (action === "wrongbook-sequential") await startWrongBookPractice();
     else if (action === "nav-banks" || action === "back-banks") renderBanks();
     else if (action === "open-bank") renderBank(id);
     else if (action === "add-question") openQuestionEditor(state.bankId);
@@ -670,6 +691,7 @@ $("#view").addEventListener("click", async (event) => {
     else if (action === "reveal-answer") await revealAnswer();
     else if (action === "next-question") await nextQuestion();
     else if (action === "end-practice") renderHome();
+    else if (action === "end-wrong-practice") renderWrongBook();
     else if (action === "font-up" || action === "font-down") {
       state.practiceFontSize = Math.max(12, Math.min(34, state.practiceFontSize + (action === "font-up" ? 2 : -2)));
       renderPracticeQuestion(state.session.result);
@@ -738,7 +760,7 @@ $("#password-form").addEventListener("submit", async (event) => {
 });
 $$(".nav-item[data-view]").forEach((item) => item.addEventListener("click", () => {
   const view = item.dataset.view;
-  if (view === "home") renderHome(); else if (view === "banks") renderBanks(); else if (view === "practice") openPracticePicker(); else if (view === "admin") renderAdmin().catch((error) => toast(error.message));
+  if (view === "home") renderHome(); else if (view === "banks") renderBanks(); else if (view === "wrongbook") renderWrongBook(); else if (view === "practice") openPracticePicker(); else if (view === "admin") renderAdmin().catch((error) => toast(error.message));
 }));
 $$(".close-modal").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
 $(".brand").addEventListener("click", (event) => { event.preventDefault(); renderHome(); });
