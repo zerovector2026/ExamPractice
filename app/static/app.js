@@ -46,7 +46,7 @@ const uiExtraLabels = {
   "识别文字已清理。": ["Recognized text cleared.", "認識テキストを削除しました。"], "题库已删除。": ["Bank deleted.", "問題集を削除しました。"], "用户已删除。": ["User deleted.", "ユーザーを削除しました。"], "新用户已创建。": ["User created.", "ユーザーを作成しました。"], "AI 设置已加密保存。": ["AI settings encrypted and saved.", "AI 設定を暗号化して保存しました。"], "密码已更新。": ["Password updated.", "パスワードを更新しました。"], "AI 复核通过，可以导入。": ["AI review passed. Ready to import.", "AI の確認に合格しました。取り込めます。"], "AI 复核后发现重复，不能导入。": ["AI review found a duplicate. Import is blocked.", "AI の確認で重複が見つかったため、取り込めません。"], "请先登录。": ["Please sign in first.", "先にログインしてください。"], "登录已过期，请重新登录。": ["Your session expired. Please sign in again.", "セッションの有効期限が切れました。再度ログインしてください。"], "用户名或密码错误。": ["Incorrect username or password.", "ユーザー名またはパスワードが違います。"], "题目已直接保存并通过格式检查，可加入题库。": ["The question was saved and passed format checks. It can be added to the bank.", "問題を保存し、形式チェックに合格しました。問題集に追加できます。"], "内容没有变化，题目状态保持不变。": ["No changes detected. The question status is unchanged.", "変更がないため、問題の状態はそのままです。"], "当前题目格式错误或重复，不能导入。": ["This question has an invalid format or is a duplicate and cannot be imported.", "形式エラーまたは重複のため、この問題は取り込めません。"], "至少选择两页才能合并。": ["Select at least two pages to merge.", "結合するには2ページ以上選択してください。"], "至少选择一个已识别页面。": ["Select at least one recognized page.", "認識済みページを1つ以上選択してください。"], "先填写或选择一个答案。": ["Enter or select an answer first.", "先に解答を入力または選択してください。"], "已经是最后一道报错题。": ["This is the last error question.", "最後のエラー問題です。"], "已经是第一道报错题。": ["This is the first error question.", "最初のエラー問題です。"]
 };
 const uiMoreLabels = {
-  "题序 · ExamPractice": ["ExamPractice · Study", "ExamPractice · 学習"], "题序": ["Study Desk", "問題ノート"], "＋ 新建题库": ["＋ New bank", "＋ 問題集を作成"], "AI 题目处理中（0/0）": ["AI processing questions (0/0)", "AI 問題処理中（0/0）"], "图片识别 + AI 草稿": ["Image OCR + AI drafts", "画像 OCR + AI 下書き"],
+  "题序 · ExamPractice": ["ExamPractice · Study", "ExamPractice · 学習"], "题序": ["Study Desk", "問題ノート"], "＋ 新建题库": ["＋ New bank", "＋ 問題集を作成"], "＋ 添加题目": ["＋ Add question", "＋ 問題を追加"], "＋ 添加第一道题": ["＋ Add first question", "＋ 最初の問題を追加"], "⇧ 导入截图": ["⇧ Import images", "⇧ 画像を取り込む"], "刷题": ["Practice", "問題演習"], "单选": ["Single choice", "単一選択"], "多选": ["Multiple choice", "複数選択"], "填空": ["Fill in the blank", "穴埋め"], "简答": ["Short answer", "短答"], "AI 题目处理中（0/0）": ["AI processing questions (0/0)", "AI 問題処理中（0/0）"], "图片识别 + AI 草稿": ["Image OCR + AI drafts", "画像 OCR + AI 下書き"],
   "密码": ["Password", "パスワード"], "修改登录密码": ["Change password", "ログインパスワードを変更"], "管理员": ["Administrator", "管理者"], "成员": ["Member", "メンバー"],
   "上一个报错题": ["Previous error", "前のエラー問題"], "下一个报错题": ["Next error", "次のエラー問題"], "搜索题库": ["Search banks", "問題集を検索"], "搜索题干、答案解析或代码": ["Search questions, answers, explanations, or code", "問題文・解答・解説・コードを検索"],
   "A|选项内容": ["A|Option text", "A|選択肢"], "例如：Java SE 练习": ["e.g. Java SE practice", "例：Java SE の練習"], "。填空与简答题可留空。": [". Leave blank for fill-in and short-answer questions.", "。穴埋め・短答問題では空欄のままで構いません。"],
@@ -111,19 +111,31 @@ const uiObserver = new MutationObserver((records) => {
 });
 uiObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 function uiLanguageLabel(language) { return ({ zh: "Language: 中文", en: "Language: English", ja: "Language: 日本語" })[language] || "Language: English"; }
+function compactUiLanguageLabel(language) { return ({ zh: "Lang: 中", en: "Lang: EN", ja: "Lang: JA" })[language] || "Lang: EN"; }
 function explanationButtonLabel(language) {
   const labels = { zh: { zh: "解析：中文", ja: "解析：日本語", en: "解析：English" },
     en: { zh: "Explanation: Chinese", ja: "Explanation: Japanese", en: "Explanation: English" },
     ja: { zh: "解説：中国語", ja: "解説：日本語", en: "解説：英語" } };
   return labels[state.uiLanguage]?.[language] || labels.zh[language];
 }
+function compactExplanationLabel(language) {
+  const prefix = state.uiLanguage === "zh" ? "解析" : state.uiLanguage === "ja" ? "解説" : "Exp";
+  const name = ({ zh: "中", ja: "日", en: "EN" })[language] || "EN";
+  return `${prefix}: ${name}`;
+}
+function refreshLanguageButtons() {
+  const ui = $("#ui-language-toggle"), explanation = $("#language-toggle");
+  if (!ui || !explanation) return;
+  const compact = window.matchMedia("(max-width: 900px)").matches;
+  ui.textContent = compact ? compactUiLanguageLabel(state.uiLanguage) : uiLanguageLabel(state.uiLanguage);
+  explanation.textContent = compact ? compactExplanationLabel(state.explanationLanguage) : explanationButtonLabel(state.explanationLanguage);
+}
 function uiDateLocale() { return ({ zh: "zh-CN", ja: "ja-JP", en: "en-US" })[state.uiLanguage] || "zh-CN"; }
 async function setUiLanguage() {
   const next = ({ zh: "en", en: "ja", ja: "zh" })[state.uiLanguage] || "en";
   state.uiLanguage = next;
   state.user.ui_language = next;
-  $("#ui-language-toggle").textContent = uiLanguageLabel(next);
-  $("#language-toggle").textContent = explanationButtonLabel(state.explanationLanguage);
+  refreshLanguageButtons();
   $("#today-label").textContent = new Intl.DateTimeFormat(uiDateLocale(), { month: "long", day: "numeric", weekday: "short" }).format(new Date());
   translateUi(document.body);
   try { await api("/api/me/preferences", { method: "PUT", body: JSON.stringify({ ui_language: next }) }); }
@@ -133,7 +145,7 @@ async function setExplanationLanguage(language) {
   const next = { zh: "ja", ja: "en", en: "zh" }[language] || "zh";
   state.explanationLanguage = next;
   state.user.explanation_language = next;
-  $("#language-toggle").textContent = explanationButtonLabel(next);
+  refreshLanguageButtons();
   try { await api("/api/me/preferences", { method: "PUT", body: JSON.stringify({ explanation_language: next }) }); }
   catch (error) { toast(error.message); }
   if (state.view === "practice" && state.session.question) renderPracticeQuestion(state.session.result);
@@ -222,8 +234,7 @@ function showApp(user) {
   state.user = user;
   state.uiLanguage = user.ui_language || "zh";
   state.explanationLanguage = user.explanation_language || "zh";
-  $("#ui-language-toggle").textContent = uiLanguageLabel(state.uiLanguage);
-  $("#language-toggle").textContent = explanationButtonLabel(state.explanationLanguage);
+  refreshLanguageButtons();
   $("#login-screen").classList.add("hidden"); $("#app-shell").classList.remove("hidden");
   $("#profile-name").textContent = user.username;
   $("#profile-role").textContent = user.role === "admin" ? "root 管理员" : "学习成员";
@@ -704,6 +715,7 @@ $("#view").addEventListener("submit", async (event) => {
 $("#top-new-bank").addEventListener("click", openBankDialog);
 $("#ui-language-toggle").addEventListener("click", () => setUiLanguage());
 $("#language-toggle").addEventListener("click", () => setExplanationLanguage(state.explanationLanguage));
+window.addEventListener("resize", refreshLanguageButtons, { passive: true });
 $("#error-prev").addEventListener("click", () => navigateErrorDraft(-1));
 $("#error-next").addEventListener("click", () => navigateErrorDraft(1));
 $("#ai-task-nav").addEventListener("click", () => openAiTaskFromMenu().catch((error) => toast(error.message)));
