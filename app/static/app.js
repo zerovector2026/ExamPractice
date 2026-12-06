@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const state = { user: null, banks: [], view: "home", bankId: null, jobId: null, importTimer: null, aiTimer: null, aiJobId: null, backgroundReturn: null, aiDismissedJobs: new Set(), savedPractice: null, practiceFontSize: 12, explanationLanguage: "zh", explanationTimer: null,
-  drafts: [], draftEditIndex: null, draftEditMode: null,
+  uiLanguage: "zh", drafts: [], draftEditIndex: null, draftEditMode: null,
   session: { bankIds: [], mode: "random", seen: [], question: null, answered: false, count: 0 } };
 
 function escapeHtml(value = "") {
@@ -11,11 +11,90 @@ function localizedExplanation(item) {
   return item?.explanations?.[state.explanationLanguage] || item?.explanation || "";
 }
 const explanationLanguageNames = { zh: "中文", ja: "日本語", en: "English" };
+const uiLabels = {
+  "报错题目导航":["Error question navigation","エラー問題ナビゲーション"],"上一个报错":["Previous error","前のエラー"],"下一个报错":["Next error","次のエラー"],
+  "输入用户名":["Enter username","ユーザー名を入力"],"输入密码":["Enter password","パスワードを入力"],"修改密码":["Change password","パスワード変更"],"退出登录":["Log out","ログアウト"],"打开菜单":["Open menu","メニューを開く"],"切换答案解析语言":["Switch explanation language","解説の言語を切り替え"],"切换界面语言":["Switch interface language","表示言語を切り替え"],"关闭":["Close","閉じる"],
+  "把练习，变成进步。":"Turn practice into progress.","登录你的题库，在每一次复习中看见进步。":"Sign in to your question banks and make progress with every review.","登录":"Sign in","首次登录账号由 Docker 启动脚本生成，查看终端中的 root 密码。":"The initial account is created by the Docker startup script. Find the root password in the terminal.",
+  "工作区":["Workspace","ワークスペース"],"总览":["Overview","概要"],"我的题库":["My banks","問題集"],"开始刷题":["Start practice","問題演習を始める"],"管理设置":["Admin settings","管理設定"],"数据保存在本机":["Data is stored on this computer","データはこのPCに保存されます"],"我的空间":["My space","マイスペース"],"新建题库":["New bank","問題集を作成"],"解析：中文":["Explanation: Chinese","解説：中国語"],
+  "创建题库":["Create question bank","問題集を作成"],"题库名称":["Bank name","問題集名"],"简短说明":["Short description","簡単な説明"],"选填":["Optional","任意"],"考试、章节或复习目标":["Exam, chapter, or study goal","試験、章、学習目標"],"取消":["Cancel","キャンセル"],"题型":["Question type","問題形式"],"单选题":["Single choice","単一選択"],"多选题":["Multiple choice","複数選択"],"填空题":["Fill in the blank","穴埋め"],"简答题":["Short answer","短答"],"来源":["Source","出典"],"手动录入":["Manual entry","手動入力"],"题目与题干":["Question","問題文"],"支持多行文字和代码":["Multiple lines and code are supported","複数行テキストとコードに対応"],"选择题选项每行一条，格式为":"For choice questions, enter one option per line in this format:","选项":["Options","選択肢"],"正确答案":["Correct answer","正解"],"选择题填写选项标记；多选可用逗号分隔，填空题每行一个空的答案。":"For choice questions, enter option labels. Separate multiple answers with commas. For blanks, enter one answer per line.","中文解析":["Chinese explanation","中国語の解説"],"日语解析":["Japanese explanation","日本語の解説"],"英语解析":["English explanation","英語の解説"],"中文思路或关键知识点":["Reasoning or key concepts in Chinese","中国語で考え方や重要ポイントを入力"],"日本語の解説":"Explanation in Japanese","English explanation":"Explanation in English","保存题目":"Save question","添加题目":"Add question","编辑题目":"Edit question",
+  "选择练习范围":["Choose practice scope","演習範囲を選択"],"出题顺序":["Question order","出題順"],"错题优先 · 加权随机":["Weighted random · prioritize missed questions","間違えた問題を優先 · 重み付きランダム"],"按题目顺序":["In question order","問題順"],"继续上次刷题":["Continue previous session","前回の続きから"],"进入练习":["Start practice","演習を開始"],"重新开始刷题":["Restart practice","演習をやり直す"],"当前密码":["Current password","現在のパスワード"],"新密码":["New password","新しいパスワード"],"至少 10 个字符":["At least 10 characters","10文字以上"],"更新密码":["Update password","パスワードを更新"],
+  "每天一点练习，":"A little practice every day,","让知识慢慢变成直觉。":"until knowledge becomes second nature.","把题目放进自己的题库，让复习更有方向。":"Organize questions in your own banks and give each review a purpose.","创建第一个题库":["Create your first bank","最初の問題集を作成"],"我的题库":"My banks","已整理的学习集合":"Organized study collections","收录题目":"Questions saved","持续积累，随时练习":"Build your collection and practice anytime","答题次数":"Attempts","包含正确和错误记录":"Includes correct and incorrect answers","待强化错题":"Questions to review","随机练习会优先抽到":"Weighted practice prioritizes these","最近的题库":"Recent banks","查看全部 →":"View all →","选择题库，开始错题强化":"Choose banks and review missed questions","先创建一个题库":"Create a bank first","你可以手动录入，也可以一次导入多张题目截图。":"Add questions manually or import several screenshots at once.","还没有添加说明":"No description yet","更新于 ":["Updated ","更新："],"道题":" questions","我的题库":"My banks","按主题整理问题，随时搜索、编辑或进入练习。":"Organize by topic, then search, edit, or practice anytime.","从选中题库开始练习":"Practice selected banks","搜索题库名称或说明":"Search bank names or descriptions","题库不存在或已删除。":"Question bank not found or deleted.","题库详情":"Bank details","整理和维护题目":"Organize and maintain questions","导入截图":"Import screenshots","按顺序刷题":"Practice in order","编辑题库":"Edit bank","删除题库":"Delete bank","题库还是空的":"This bank is empty","可以手动录入题目，或上传教材截图批量识别。":"Add a question manually or upload textbook screenshots for OCR.","添加第一道题":"Add the first question","题目":"Question","图片导入":"Image import","正确答案：":"Correct answer: ","解析：":"Explanation: ","编辑":"Edit","删除":"Delete","没有找到题目":"No questions found","试试其他关键词，或者录入一道新题。":"Try another search term or add a question.",
+  "正在准备题目…":"Preparing a question…","正在抽取题目":"Selecting a question","正在恢复练习…":"Resuming practice…","暂时没有可出的题目。":"No more questions are available right now.","本次已刷":"Practiced this session:","题目 ":["Question ","問題 "],"已刷 ":["Practiced ","演習済み "],"结束练习":"End practice","显示答案":"Show answer","提交答案":"Submit answer","下一题":"Next question","返回总览":"Back to overview","回答正确":"Correct","已显示答案":"Answer revealed","再记住这一题":"Review this one again","错题权重会随答对次数逐渐降低。":"Missed-question weighting decreases as you answer correctly.","答错 ":["Missed ","間違い "]," 次 · 连续答对 ":[" times · Correct streak "," 回 · 連続正解 "],"题":" questions","选择一个答案":"Choose an answer","填写答案（多个空请按顺序换行填写）":"Enter answers in order, one blank per line","输入你的答案":"Enter your answer","在这里写下答案…":"Type your answer here…",
+  "从截图导入题目":"Import questions from screenshots","当前题库：":"Current bank: ","返回题库":"Back to bank","图片只在本机进行 OCR。":"Images are processed locally with OCR.","使用日语 + 英语识别；识别文字会暂存在 SQLite。":"Text is recognized in Japanese and English and temporarily stored in SQLite.","你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。":"Review the text, merge pages, then send selected text to AI to create questions and answers.","原图仅暂存在本机，清理导入记录时删除。":"Original images are temporary and are deleted when import records are cleared.","一次选择多张图片":"Select multiple images at once","最多 50 张，每张 20 MB":"Up to 50 images, 20 MB each","选择图片":"Choose images","本机识别记录":"Local OCR history","文字仅保存在本机，完成后可清理":"Text stays on this computer and can be cleared afterward","查看文字":"View text","清理":"Clear","暂无历史识别记录。":"No OCR history yet.","正在本地识别…":"Recognizing locally…","张图片":" images","正在识别":"Recognizing","张处理完成":" images processed","识别文本可编辑，选择要送给 AI 的页面。":"Edit recognized text and select pages to send to AI.","失败：":"Failed: ","已识别":"Recognized","识别中":"Recognizing","合并选中页文字":"Merge selected page text","让 AI 生成题目与答案":"Ask AI to create questions and answers","后台处理":"Run in background","清理本机识别文字":"Clear local OCR text","AI 识别结果":"AI results","道待处理":" questions to review","一键加入题库":"Add all to bank","没有可导入题目":"No questions ready to import","格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。":"Invalid questions are marked in red and cannot be imported. Fix them to continue. Successfully imported questions disappear from this list.","格式错误：":"Format error: ","重复题目，已禁止导入":"Duplicate question; import disabled","答案：":"Answer: ","编辑并 AI 复核":"Edit and review with AI","直接修改":"Edit directly","重新让 AI 检查":"Ask AI to check again","单独加入":"Import question","修正后才能加入":"Fix before importing","重复，不能加入":"Duplicate; cannot import",
+  "管理设置":"Admin settings","管理登录用户和用于答案生成的 OpenAI 兼容接口。":"Manage accounts and the OpenAI-compatible API used to generate answers.","AI 答案服务":"AI answer service","OCR 图片不会发送到此服务。":"OCR images are not sent to this service.","这里只发送整理后的文字。":"Only extracted text is sent.","API Key 在数据库中使用本机密钥加密保存。":"The API key is encrypted in the local database.","API 地址":"API URL","模型名称":"Model","加密保存设置":"Save settings securely","题目解析语言":"Explanation language","全部题目已具备中、日、英解析":"All questions have Chinese, Japanese, and English explanations","补全/重试现有题目解析":"Complete/retry existing explanations","用户管理":"User management","创建独立账号。每个用户有自己的题库和答题记录。":"Create accounts with separate banks and practice records.","用户名":"Username","初始密码":"Initial password","创建用户":"Create user","用户":"User","权限":"Role","创建时间":"Created","部署与数据":"Deployment and data","数据库保存在项目的":"Database is stored in the project folder:","SQLite · 本机持久化":"SQLite · stored locally","图片本地 OCR":"Local image OCR","日语 + 英语":"Japanese + English",
+  "题库已创建。":"Question bank created.","题目已保存。":"Question saved.","题目已加入题库。":"Question added to bank.","解析语言仅支持中文、日语或英语。":"Explanation language must be Chinese, Japanese, or English.","界面语言仅支持中文、日语或英语。":"UI language must be Chinese, Japanese, or English.","开始补全现有题目的中日英解析。":"Started completing Chinese, Japanese, and English explanations.","登录已过期，请重新登录。":"Your session expired. Please sign in again.","用户名或密码错误。":"Incorrect username or password.","请先登录。":"Please sign in first.","请至少选择一个题库。":"Select at least one question bank.","先填写或选择一个答案。":"Enter or select an answer first.","请至少选择一个已识别页面。":"Select at least one recognized page.","至少选择两页才能合并。":"Select at least two pages to merge.","题目已直接保存并通过格式检查，可加入题库。":"Question saved directly and passed format checks. It can be imported.","内容没有变化，题目状态保持不变。":"No changes detected; question status is unchanged.","API Key 无法解密，请检查 API_KEY_ENCRYPTION_KEY 是否与首次启动时一致。":"Could not decrypt API key. Check that API_KEY_ENCRYPTION_KEY matches the original value.","请先在管理页配置 AI 地址、模型和 API Key。":"Configure the AI URL, model, and API key in Admin settings first.","当前题目格式错误或重复，不能导入。":"This question is invalid or duplicated and cannot be imported.","题目已删除。":"Question deleted.","题库已删除。":"Question bank deleted.","确定删除这个题库及其中所有题目吗？":"Delete this bank and all its questions?","已经是最后一道报错题。":"This is the last invalid question.","已经是第一道报错题。":"This is the first invalid question."
+};
+const uiLabelsJa = {
+  "把练习，变成进步。":"練習を、成長に。","登录你的题库，在每一次复习中看见进步。":"問題集にログインして、復習のたびに成長を実感しましょう。","登录":"ログイン","首次登录账号由 Docker 启动脚本生成，查看终端中的 root 密码。":"初回アカウントは Docker 起動スクリプトで作成されます。root パスワードはターミナルで確認してください。","选择题选项每行一条，格式为":"選択問題の選択肢は1行に1つ、次の形式で入力してください：","选择题填写选项标记；多选可用逗号分隔，填空题每行一个空的答案。":"選択問題は選択肢の記号を入力してください。複数回答はカンマ区切り、穴埋めは空欄ごとに1行で入力します。","日本語の解説":"日本語の解説を入力","English explanation":"英語の解説を入力","保存题目":"問題を保存","添加题目":"問題を追加","编辑题目":"問題を編集","每天一点练习，":"毎日少しずつ練習して、","让知识慢慢变成直觉。":"知識を自然に使える力に。","把题目放进自己的题库，让复习更有方向。":"問題を自分の問題集に整理して、目的を持って復習しましょう。","我的题库":"問題集","已整理的学习集合":"整理した学習コレクション","收录题目":"登録済み問題","持续积累，随时练习":"問題を蓄積して、いつでも練習","答题次数":"解答回数","包含正确和错误记录":"正解・不正解の記録を含む","待强化错题":"復習が必要な問題","随机练习会优先抽到":"ランダム演習で優先して出題","最近的题库":"最近の問題集","查看全部 →":"すべて表示 →","选择题库，开始错题强化":"問題集を選んで、苦手問題を復習","先创建一个题库":"まず問題集を作成","你可以手动录入，也可以一次导入多张题目截图。":"問題を手入力するか、複数のスクリーンショットを一度に取り込めます。","还没有添加说明":"説明はまだありません","道题":"問","按主题整理问题，随时搜索、编辑或进入练习。":"テーマごとに問題を整理し、検索・編集・演習ができます。","从选中题库开始练习":"選択した問題集で演習","搜索题库名称或说明":"問題集名・説明を検索","题库不存在或已删除。":"問題集が見つからないか、削除されています。","题库详情":"問題集の詳細","整理和维护题目":"問題を整理・管理","导入截图":"画像を取り込む","按顺序刷题":"順番に演習","编辑题库":"問題集を編集","删除题库":"問題集を削除","题库还是空的":"この問題集は空です","可以手动录入题目，或上传教材截图批量识别。":"問題を手入力するか、教材の画像をアップロードしてまとめて認識できます。","添加第一道题":"最初の問題を追加","题目":"問題","图片导入":"画像から取り込み","正确答案：":"正解：","解析：":"解説：","编辑":"編集","删除":"削除","没有找到题目":"問題が見つかりません","试试其他关键词，或者录入一道新题。":"別のキーワードで検索するか、新しい問題を追加してください。","正在准备题目…":"問題を準備中…","正在抽取题目":"問題を選択中","正在恢复练习…":"演習を再開中…","暂时没有可出的题目。":"出題できる問題がありません。","本次已刷":"今回の演習：","结束练习":"演習を終了","显示答案":"答えを表示","提交答案":"回答を送信","下一题":"次の問題","返回总览":"概要に戻る","回答正确":"正解","已显示答案":"答えを表示しました","再记住这一题":"もう一度復習しましょう","错题权重会随答对次数逐渐降低。":"正解を重ねると、苦手問題の出題頻度が下がります。","题":"問","选择一个答案":"回答を選択してください","填写答案（多个空请按顺序换行填写）":"空欄ごとに、順番に改行して回答してください","输入你的答案":"回答を入力","在这里写下答案…":"ここに回答を入力…","从截图导入题目":"画像から問題を取り込む","当前题库：":"現在の問題集：","返回题库":"問題集に戻る","图片只在本机进行 OCR。":"画像の OCR はこのPC上で処理されます。","使用日语 + 英语识别；识别文字会暂存在 SQLite。":"日本語と英語で認識し、テキストは一時的に SQLite に保存されます。","你可以校正文字、合并跨页内容，然后选择文字交给 AI 整理题目与答案。":"テキストを修正し、ページを結合してから、選択した内容を AI に送信して問題と解答を作成できます。","原图仅暂存在本机，清理导入记录时删除。":"元画像は一時的にこのPCに保存され、取り込み履歴の削除時に消去されます。","一次选择多张图片":"複数の画像を一度に選択","最多 50 张，每张 20 MB":"最大50枚、1枚20MB","选择图片":"画像を選択","本机识别记录":"ローカル OCR 履歴","文字仅保存在本机，完成后可清理":"テキストはこのPCにのみ保存され、完了後に削除できます。","查看文字":"テキストを表示","清理":"削除","暂无历史识别记录。":"OCR 履歴はありません。","正在本地识别…":"ローカルで認識中…","张图片":"枚","正在识别":"認識中","张处理完成":"枚を処理済み","识别文本可编辑，选择要送给 AI 的页面。":"認識したテキストを編集し、AI に送るページを選択してください。","失败：":"失敗：","已识别":"認識済み","识别中":"認識中","合并选中页文字":"選択したページを結合","让 AI 生成题目与答案":"AIで問題と解答を作成","后台处理":"バックグラウンド処理","清理本机识别文字":"ローカル OCR テキストを削除","AI 识别结果":"AI の認識結果","道待处理":"問の確認待ち","一键加入题库":"問題集に一括追加","没有可导入题目":"取り込める問題はありません","格式错误题目会标红并禁止导入；修正后可以保存。每题成功加入后会立即从这里移除。":"形式に誤りがある問題は赤枠で表示され、取り込めません。修正して保存してください。追加に成功した問題は一覧から消えます。","格式错误：":"形式エラー：","重复题目，已禁止导入":"重複した問題のため取り込みできません","答案：":"解答：","编辑并 AI 复核":"編集して AI で確認","直接修改":"直接編集","重新让 AI 检查":"AI に再確認を依頼","单独加入":"この問題を追加","修正后才能加入":"修正後に追加できます","重复，不能加入":"重複のため追加できません","管理设置":"管理設定","管理登录用户和用于答案生成的 OpenAI 兼容接口。":"ユーザーと、解答生成に使用する OpenAI 互換 API を管理します。","AI 答案服务":"AI 解答サービス","OCR 图片不会发送到此服务。":"OCR 画像はこのサービスに送信されません。","这里只发送整理后的文字。":"整理したテキストのみ送信されます。","API Key 在数据库中使用本机密钥加密保存。":"API キーはこのPCの暗号化キーを使ってデータベースに保存されます。","API 地址":"API URL","模型名称":"モデル名","加密保存设置":"設定を暗号化して保存","题目解析语言":"問題解説の言語","全部题目已具备中、日、英解析":"すべての問題に中国語・日本語・英語の解説があります","补全/重试现有题目解析":"既存の解説を補完／再試行","用户管理":"ユーザー管理","创建独立账号。每个用户有自己的题库和答题记录。":"ユーザーごとに問題集と演習記録を管理するアカウントを作成します。","用户名":"ユーザー名","初始密码":"初期パスワード","创建用户":"ユーザーを作成","用户":"ユーザー","权限":"権限","创建时间":"作成日","部署与数据":"配置とデータ","数据库保存在项目的":"データベースの保存場所：","SQLite · 本机持久化":"SQLite · ローカル保存","图片本地 OCR":"画像をローカルで OCR","日语 + 英语":"日本語 + 英語","题库已创建。":"問題集を作成しました。","题目已保存。":"問題を保存しました。","题目已加入题库。":"問題を問題集に追加しました。","解析语言仅支持中文、日语或英语。":"解説の言語は中国語・日本語・英語のみです。","界面语言仅支持中文、日语或英语。":"UI の言語は中国語・日本語・英語のみです。","开始补全现有题目的中日英解析。":"既存問題の中国語・日本語・英語の解説補完を開始しました。","登录已过期，请重新登录。":"セッションの有効期限が切れました。再ログインしてください。","用户名或密码错误。":"ユーザー名またはパスワードが正しくありません。","请先登录。":"先にログインしてください。","请至少选择一个题库。":"問題集を1つ以上選択してください。","先填写或选择一个答案。":"回答を入力または選択してください。","请至少选择一个已识别页面。":"認識済みページを1つ以上選択してください。","至少选择两页才能合并。":"結合するには2ページ以上選択してください。","题目已直接保存并通过格式检查，可加入题库。":"問題を直接保存し、形式チェックに合格しました。問題集に追加できます。","内容没有变化，题目状态保持不变。":"変更がないため、問題の状態はそのままです。","API Key 无法解密，请检查 API_KEY_ENCRYPTION_KEY 是否与首次启动时一致。":"API キーを復号できません。API_KEY_ENCRYPTION_KEY が初回起動時と同じか確認してください。","请先在管理页配置 AI 地址、模型和 API Key。":"管理画面で AI URL、モデル、API キーを設定してください。","当前题目格式错误或重复，不能导入。":"この問題は形式エラーまたは重複のため取り込めません。","题目已删除。":"問題を削除しました。","题库已删除。":"問題集を削除しました。","确定删除这个题库及其中所有题目吗？":"この問題集とすべての問題を削除しますか？","已经是最后一道报错题。":"最後のエラー問題です。","已经是第一道报错题。":"最初のエラー問題です。"
+};
+const uiReverse = Object.fromEntries([...Object.entries(uiLabels).flatMap(([zh, pair]) => Array.isArray(pair) ? [[pair[0], zh], [pair[1], zh]] : [[pair, zh]]), ...Object.entries(uiLabelsJa).map(([zh, ja]) => [ja, zh])]);
+const uiTextOriginals = new WeakMap(), uiAttrOriginals = new WeakMap();
+function translateUiText(source, language = state.uiLanguage) {
+  if (language === "zh") return uiReverse[source] || source;
+  const index = language === "ja" ? 1 : 0;
+  if (uiLabels[source]) return Array.isArray(uiLabels[source]) ? uiLabels[source][index] : language === "ja" ? (uiLabelsJa[source] || uiLabels[source]) : uiLabels[source];
+  let value = source;
+  const patterns = language === "en" ? [
+    [/^AI 处理中（(\d+)\/(\d+)）$/, "AI processing ($1/$2)"], [/^AI 处理完成（(\d+)题）· 点击确认$/, "AI complete ($1 questions) · Click to review"], [/^AI 处理失败 · 点击查看$/, "AI failed · Click to view"],
+    [/^已刷 (\d+) 题 · (.+)$/, "Practiced $1 · $2"], [/^上次练习已出题 (\d+) 道，可继续当前进度。$/, "$1 questions in your last session. Continue where you left off."], [/^(\d+) 道题$/, "$1 questions"], [/^题目 (\d+)$/, "Question $1"], [/^第 (\d+) 道$/, "Question $1"], [/^解析：(.*)$/, "Explanation: $1"], [/^正确答案：(.*)$/, "Correct answer: $1"], [/^答案：(.*)$/, "Answer: $1"], [/^已刷 (\d+) 题，进度已保存。$/, "$1 questions practiced. Progress saved."], [/^答错 (\d+) 次 · 连续答对 (\d+) 次$/, "$1 missed · $2 correct in a row"], [/^有 (\d+) 个图片识别任务正在进行。$/, "$1 image recognition tasks are in progress."], [/^正在补全：(\d+)\/(\d+)$/, "Completing explanations: $1/$2"], [/^尚有 (\d+) 道题未补齐$/, "$1 questions still need explanations"], [/^当前题库：(.*)$/, "Current bank: $1"], [/^失败：(.*)$/, "Failed: $1"], [/^识别中 (\d+) \/ (\d+) 张图片…$/, "Recognizing $1 / $2 images…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2 images processed"]
+  ] : [
+    [/^AI 处理中（(\d+)\/(\d+)）$/, "AI 処理中（$1/$2）"], [/^AI 处理完成（(\d+)题）· 点击确认$/, "AI 完了（$1問）· クリックして確認"], [/^AI 处理失败 · 点击查看$/, "AI 処理失敗 · クリックして表示"],
+    [/^已刷 (\d+) 题 · (.+)$/, "$1問を演習 · $2"], [/^上次练习已出题 (\d+) 道，可继续当前进度。$/, "前回は$1問出題しました。続きから再開できます。"], [/^(\d+) 道题$/, "$1問"], [/^题目 (\d+)$/, "問題 $1"], [/^第 (\d+) 道$/, "第$1問"], [/^解析：(.*)$/, "解説：$1"], [/^正确答案：(.*)$/, "正解：$1"], [/^答案：(.*)$/, "解答：$1"], [/^已刷 (\d+) 题，进度已保存。$/, "$1問を演習しました。進捗を保存しました。"], [/^答错 (\d+) 次 · 连续答对 (\d+) 次$/, "間違い$1回 · 連続正解$2回"], [/^有 (\d+) 个图片识别任务正在进行。$/, "画像認識タスクを$1件実行中です。"], [/^正在补全：(\d+)\/(\d+)$/, "解説を補完中：$1/$2"], [/^尚有 (\d+) 道题未补齐$/, "未完了の解説が$1問あります"], [/^当前题库：(.*)$/, "現在の問題集：$1"], [/^失败：(.*)$/, "失敗：$1"], [/^识别中 (\d+) \/ (\d+) 张图片…$/, "$1 / $2枚を認識中…"], [/^(\d+) \/ (\d+) 张处理完成$/, "$1 / $2枚を処理済み"]
+  ];
+  for (const [regex, replacement] of patterns) value = value.replace(regex, replacement);
+  const extraPatterns = language === "en" ? [
+    [/^本次已刷 (\d+) 题，进度已保存。$/, "$1 questions practiced this session. Progress saved."], [/^更新于 (.*)$/, "Updated $1"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "Received $1 images. Recognizing locally…"], [/^(.+) · (\d+) 张图片$/, "$1 · $2 images"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI results · $1 questions to review"], [/^一键加入题库（(\d+)）$/, "Add all to bank ($1)"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "Ask AI to create questions and answers ($1/$2)"], [/^root 管理员$/, "Root administrator"], [/^学习成员$/, "Member"]
+  ] : [
+    [/^本次已刷 (\d+) 题，进度已保存。$/, "今回$1問を演習しました。進捗を保存しました。"], [/^更新于 (.*)$/, "更新：$1"], [/^已收到 (\d+) 张图片，正在本地识别…$/, "$1枚を受信しました。ローカルで認識中…"], [/^(.+) · (\d+) 张图片$/, "$1 · $2枚"], [/^AI 识别结果 · (\d+) 道待处理$/, "AI 認識結果 · $1問を確認"], [/^一键加入题库（(\d+)）$/, "問題集に一括追加（$1）"], [/^让 AI 生成题目与答案（(\d+)\/(\d+)）$/, "AIで問題と解答を作成（$1/$2）"], [/^root 管理员$/, "root 管理者"], [/^学习成员$/, "学習メンバー"]
+  ];
+  for (const [regex, replacement] of extraPatterns) value = value.replace(regex, replacement);
+  return value;
+}
+function translateUi(root = document.body) {
+  if (!root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (!uiTextOriginals.has(node)) uiTextOriginals.set(node, node.nodeValue);
+    const translated = translateUiText(uiTextOriginals.get(node));
+    if (node.nodeValue !== translated) node.nodeValue = translated;
+  }
+  const elements = root.nodeType === Node.ELEMENT_NODE ? [root, ...root.querySelectorAll("*")] : [...root.querySelectorAll("*")];
+  for (const el of elements) for (const name of ["placeholder", "title", "aria-label", "aria-valuetext"]) {
+    if (!el.hasAttribute?.(name)) continue;
+    let originals = uiAttrOriginals.get(el); if (!originals) { originals = {}; uiAttrOriginals.set(el, originals); }
+    if (!(name in originals)) originals[name] = el.getAttribute(name);
+    el.setAttribute(name, translateUiText(originals[name]));
+  }
+  document.documentElement.lang = state.uiLanguage === "zh" ? "zh-CN" : state.uiLanguage;
+}
+const uiObserver = new MutationObserver((records) => {
+  if (records.some((record) => record.target !== document.body && !record.target.closest?.("#ui-language-toggle"))) translateUi(document.body);
+});
+uiObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+function uiLanguageLabel(language) { return ({ zh: "界面：中文", en: "UI: English", ja: "UI: 日本語" })[language] || "UI: English"; }
+function explanationButtonLabel(language) {
+  const labels = { zh: { zh: "解析：中文", ja: "解析：日本語", en: "解析：English" },
+    en: { zh: "Explanation: Chinese", ja: "Explanation: Japanese", en: "Explanation: English" },
+    ja: { zh: "解説：中国語", ja: "解説：日本語", en: "解説：英語" } };
+  return labels[state.uiLanguage]?.[language] || labels.zh[language];
+}
+async function setUiLanguage() {
+  const next = ({ zh: "en", en: "ja", ja: "zh" })[state.uiLanguage] || "en";
+  state.uiLanguage = next;
+  state.user.ui_language = next;
+  $("#ui-language-toggle").textContent = uiLanguageLabel(next);
+  $("#language-toggle").textContent = explanationButtonLabel(state.explanationLanguage);
+  translateUi(document.body);
+  try { await api("/api/me/preferences", { method: "PUT", body: JSON.stringify({ ui_language: next }) }); }
+  catch (error) { toast(error.message); }
+}
 async function setExplanationLanguage(language) {
   const next = { zh: "ja", ja: "en", en: "zh" }[language] || "zh";
   state.explanationLanguage = next;
   state.user.explanation_language = next;
-  $("#language-toggle").textContent = `解析：${explanationLanguageNames[next]}`;
+  $("#language-toggle").textContent = explanationButtonLabel(next);
   try { await api("/api/me/preferences", { method: "PUT", body: JSON.stringify({ explanation_language: next }) }); }
   catch (error) { toast(error.message); }
   if (state.view === "practice" && state.session.question) renderPracticeQuestion(state.session.result);
@@ -100,14 +179,17 @@ function navigateErrorDraft(direction) {
 }
 function showApp(user) {
   state.user = user;
+  state.uiLanguage = user.ui_language || "zh";
   state.explanationLanguage = user.explanation_language || "zh";
-  $("#language-toggle").textContent = `解析：${explanationLanguageNames[state.explanationLanguage] || "中文"}`;
+  $("#ui-language-toggle").textContent = uiLanguageLabel(state.uiLanguage);
+  $("#language-toggle").textContent = explanationButtonLabel(state.explanationLanguage);
   $("#login-screen").classList.add("hidden"); $("#app-shell").classList.remove("hidden");
   $("#profile-name").textContent = user.username;
   $("#profile-role").textContent = user.role === "admin" ? "root 管理员" : "学习成员";
   $("#avatar").textContent = user.username.slice(0, 1).toUpperCase();
   $("#nav-admin").classList.toggle("hidden", user.role !== "admin");
   $("#today-label").textContent = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" }).format(new Date());
+  translateUi(document.body);
   renderHome();
   restoreAiTaskNav().catch((error) => console.warn("AI task status unavailable", error));
 }
@@ -579,6 +661,7 @@ $("#view").addEventListener("submit", async (event) => {
   }
 });
 $("#top-new-bank").addEventListener("click", openBankDialog);
+$("#ui-language-toggle").addEventListener("click", () => setUiLanguage());
 $("#language-toggle").addEventListener("click", () => setExplanationLanguage(state.explanationLanguage));
 $("#error-prev").addEventListener("click", () => navigateErrorDraft(-1));
 $("#error-next").addEventListener("click", () => navigateErrorDraft(1));

@@ -74,7 +74,8 @@ def init_db() -> None:
                 role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
                 disabled INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
-                explanation_language TEXT NOT NULL DEFAULT 'zh'
+                explanation_language TEXT NOT NULL DEFAULT 'zh',
+                ui_language TEXT NOT NULL DEFAULT 'zh'
             );
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -190,6 +191,8 @@ def init_db() -> None:
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "explanation_language" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN explanation_language TEXT NOT NULL DEFAULT 'zh'")
+        if "ui_language" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN ui_language TEXT NOT NULL DEFAULT 'zh'")
         question_columns = {row["name"] for row in conn.execute("PRAGMA table_info(questions)")}
         for name in ("explanation_zh", "explanation_ja", "explanation_en"):
             if name not in question_columns:
@@ -427,7 +430,7 @@ def bootstrap(request: Request) -> dict[str, Any]:
         token_hash = hashlib.sha256(raw.encode()).hexdigest()
         with db() as conn:
             row = conn.execute(
-                "SELECT u.id,u.username,u.role,u.explanation_language FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0",
+                "SELECT u.id,u.username,u.role,u.explanation_language,u.ui_language FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0",
                 (token_hash, utcnow()),
             ).fetchone()
             user = row_dict(row)
@@ -447,7 +450,7 @@ async def login(request: Request) -> JSONResponse:
         conn.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
                      (hashlib.sha256(token.encode()).hexdigest(), row["id"],
                       (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).isoformat(), utcnow()))
-    response = JSONResponse({"user": {"id": row["id"], "username": row["username"], "role": row["role"], "explanation_language": row["explanation_language"]}})
+    response = JSONResponse({"user": {"id": row["id"], "username": row["username"], "role": row["role"], "explanation_language": row["explanation_language"], "ui_language": row["ui_language"]}})
     response.set_cookie(COOKIE_NAME, token, httponly=True, secure=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
                         samesite="lax", max_age=SESSION_DAYS * 86400, path="/")
     return response
@@ -467,12 +470,19 @@ def logout(request: Request) -> JSONResponse:
 @app.put("/api/me/preferences")
 async def update_user_preferences(request: Request) -> dict[str, str]:
     user, payload = require_user(request), await request.json()
-    language = str(payload.get("explanation_language", ""))
-    if language not in {"zh", "ja", "en"}:
-        raise HTTPException(422, "解析语言仅支持中文、日语或英语。")
+    values: dict[str, str] = {}
+    for key, message in (("explanation_language", "解析语言"), ("ui_language", "界面语言")):
+        if key not in payload:
+            continue
+        language = str(payload[key])
+        if language not in {"zh", "ja", "en"}:
+            raise HTTPException(422, f"{message}仅支持中文、日语或英语。")
+        values[key] = language
+    if not values:
+        raise HTTPException(422, "没有可更新的语言设置。")
     with db() as conn:
-        conn.execute("UPDATE users SET explanation_language=? WHERE id=?", (language, user["id"]))
-    return {"explanation_language": language}
+        conn.execute("UPDATE users SET " + ",".join(f"{key}=?" for key in values) + " WHERE id=?", [*values.values(), user["id"]])
+    return values
 
 
 @app.get("/api/admin/explanation-translations")
