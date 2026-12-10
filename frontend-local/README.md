@@ -31,6 +31,8 @@ The API key is encrypted with AES-GCM using a password-derived key (PBKDF2) befo
 
 Export/restore uses versioned JSON and includes banks, questions, attempts, OCR text and practice progress. It excludes the encrypted API key. Restore merges records by ID. Sharing exports one bank as JSON through the device share sheet where supported, with file download as fallback; this is suitable for local nearby transfer but does not implement live peer discovery or synchronization. The Online mode card is intentionally reserved for a future server branch.
 
+To move a bank from the original server edition (`master`), open that bank and choose **Export bank**. In this local edition choose **Restore backup** and select the downloaded JSON. The importer recognizes the server export format and maps its single/multiple/fill/short question kinds, bilingual/trilingual explanations, answers, and review statistics into IndexedDB. Re-importing the same server export updates the matching imported bank and questions instead of creating duplicates.
+
 ## GitHub Pages
 
 The Actions workflow builds and deploys this branch. In repository settings, set Pages source to **GitHub Actions**. No API secrets are needed in GitHub.

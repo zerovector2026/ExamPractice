@@ -62,3 +62,5 @@ docker compose -f compose.local.yaml up --build -d
 ```
 
 Then open `http://<host-LAN-IP>:8081`. Each browser keeps its own IndexedDB data; export/import JSON to move a bank between devices.
+
+The original server edition also supports exporting a bank JSON from its bank detail page. In the local edition, choose **恢复备份** and select that file; question types, answers, explanations, and review statistics are converted for browser storage.
