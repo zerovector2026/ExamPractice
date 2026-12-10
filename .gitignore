@@ -8,3 +8,7 @@ __pycache__/
 .DS_Store
 *.sqlite
 *.sqlite3
+
+# Local frontend build dependencies
+frontend-local/node_modules/
+frontend-local/dist/

@@ -53,3 +53,12 @@ net localgroup docker-users "$env:USERDOMAIN\$env:USERNAME" /add
 ## 备份
 
 停止容器或使用 SQLite 在线备份后，备份 `data/` 与 `.env`。加密的 API Key 依赖 `.env` 中的 `API_KEY_ENCRYPTION_KEY`；丢失该密钥后无法解密数据库里的 Key。
+# Local-first browser edition
+
+The new independent browser-only edition lives in [`frontend-local/`](frontend-local/README.md) and is developed on the `codex/local-first-browser` branch. It does not replace the Docker/FastAPI application above. To run it through Docker Desktop on the LAN:
+
+```sh
+docker compose -f compose.local.yaml up --build -d
+```
+
+Then open `http://<host-LAN-IP>:8081`. Each browser keeps its own IndexedDB data; export/import JSON to move a bank between devices.

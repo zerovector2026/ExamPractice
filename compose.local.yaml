@@ -1,0 +1,8 @@
+services:
+  exam-practice-local:
+    build:
+      context: ./frontend-local
+    container_name: exam-practice-local
+    ports:
+      - "8081:80"
+    restart: unless-stopped

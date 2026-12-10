@@ -1,0 +1,38 @@
+name: Deploy local-first frontend to GitHub Pages
+on:
+  push:
+    branches: [codex/local-first-browser]
+    paths: [frontend-local/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend-local/package-lock.json
+      - run: npm ci
+        working-directory: frontend-local
+      - run: npm run build
+        working-directory: frontend-local
+        env:
+          GITHUB_PAGES: 'true'
+          GITHUB_REPOSITORY: ${{ github.repository }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend-local/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
