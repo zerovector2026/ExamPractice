@@ -599,6 +599,36 @@ def list_questions(bank_id: int, request: Request, q: str = "") -> list[dict[str
     return [question_public(row, True) for row in rows]
 
 
+@app.get("/api/banks/{bank_id}/export")
+def export_bank(bank_id: int, request: Request) -> JSONResponse:
+    user = require_user(request)
+    with db() as conn:
+        bank = require_bank(conn, bank_id, user["id"])
+        rows = conn.execute(
+            "SELECT q.*,COALESCE(a.attempts,0) AS attempts,COALESCE(a.correct_count,0) AS correct_count,"
+            "COALESCE(a.wrong_count,0) AS wrong_count,COALESCE(a.correct_streak,0) AS correct_streak,"
+            "a.last_attempt_at,EXISTS(SELECT 1 FROM wrong_question_dismissals d "
+            "WHERE d.user_id=? AND d.question_id=q.id) AS dismissed "
+            "FROM questions q LEFT JOIN attempts a ON a.question_id=q.id AND a.user_id=? "
+            "WHERE q.bank_id=? ORDER BY q.id",
+            (user["id"], user["id"], bank_id),
+        ).fetchall()
+    questions = []
+    for row in rows:
+        question = question_public(row, True)
+        question["stats"] = {key: row[key] for key in ("attempts", "correct_count", "wrong_count", "correct_streak", "last_attempt_at", "dismissed")}
+        questions.append(question)
+    payload = {
+        "format": "exam-practice-master",
+        "version": 1,
+        "exported_at": utcnow(),
+        "bank": {"id": bank["id"], "title": bank["title"], "description": bank["description"],
+                 "created_at": bank["created_at"], "updated_at": bank["updated_at"]},
+        "questions": questions,
+    }
+    return JSONResponse(payload, headers={"Content-Disposition": f'attachment; filename="exam-practice-bank-{bank_id}.json"'})
+
+
 @app.get("/api/practice/wrong-questions")
 def list_wrong_questions(request: Request) -> list[dict[str, Any]]:
     user = require_user(request)
