@@ -346,7 +346,7 @@ async function renderBank(bankId, searchTerm = "") {
   const questions = await api(`/api/banks/${bankId}/questions?q=${encodeURIComponent(searchTerm)}`);
   $("#view").innerHTML = `<div class="bank-detail-head"><button class="back-button" data-action="back-banks" aria-label="返回">←</button><div class="page-heading"><div><p class="eyebrow">QUESTION BANK</p><h1>${escapeHtml(bank.title)}</h1><p>${escapeHtml(bank.description || "整理和维护题目")}</p></div><div class="heading-actions"><button class="button secondary" data-action="import">⇧ 导入截图</button><button class="button primary" data-action="add-question">＋ 添加题目</button></div></div></div>
     <div class="bank-toolbar"><div class="search-input"><input id="question-search" value="${escapeHtml(searchTerm)}" placeholder="搜索题干、答案解析或代码"></div><span class="tag">${questions.length} 道题</span><button class="button ghost" data-action="sequential-bank" data-id="${bankId}">按顺序刷题</button><button class="button ghost" data-action="export-bank">⇩ <span>导出题库</span></button><button class="mini-button" data-action="edit-bank">编辑题库</button><button class="mini-button delete" data-action="delete-bank">删除题库</button></div>
-    <div id="question-list" class="question-list">${questions.length ? questions.map(questionRow).join("") : emptyState("题库还是空的", "可以手动录入题目，或上传教材截图批量识别。", `<button class="button primary" data-action="add-question">＋ 添加第一道题</button>`)}</div>`;
+    <div id="question-list" class="question-list">${questions.length ? questions.map((question) => questionRow(question)).join("") : emptyState("题库还是空的", "可以手动录入题目，或上传教材截图批量识别。", `<button class="button primary" data-action="add-question">＋ 添加第一道题</button>`)}</div>`;
   let timer;
   $("#question-search").addEventListener("input", (event) => {
     const term = event.target.value;
@@ -354,7 +354,7 @@ async function renderBank(bankId, searchTerm = "") {
     timer = setTimeout(async () => {
       try {
         const matches = await api(`/api/banks/${bankId}/questions?q=${encodeURIComponent(term)}`);
-        $("#question-list").innerHTML = matches.length ? matches.map(questionRow).join("") : emptyState("没有找到题目", "试试其他关键词，或者录入一道新题。");
+        $("#question-list").innerHTML = matches.length ? matches.map((question) => questionRow(question)).join("") : emptyState("没有找到题目", "试试其他关键词，或者录入一道新题。");
       } catch (error) { toast(error.message); }
     }, 220);
   });
