@@ -69,8 +69,8 @@
       <input type="hidden" name="question_id"><input type="hidden" name="bank_id"><input type="hidden" name="source" value="manual">
       <div class="form-grid"><label>题型<select name="kind"><option value="single">单选题</option><option value="multiple">多选题</option><option value="fill">填空题</option><option value="short">简答题</option></select></label><label>来源<input name="source_label" disabled value="手动录入"></label></div>
       <label>题目与题干<textarea name="stem" rows="7" required placeholder="支持多行文字和代码"></textarea></label>
-      <p class="field-hint">选择题选项每行一条，格式为 <code>A|选项内容</code>。填空与简答题可留空。</p>
-      <label>选项<textarea name="options" rows="5" placeholder="A|第一项\nB|第二项\nC|第三项"></textarea></label>
+      <p class="field-hint">选择题每个选项以 <code>A|</code> 开头；不带选项标记的后续行会接在上一项后。填空与简答题可留空。</p>
+      <label>选项<textarea name="options" rows="5" placeholder="A|第一项&#10;选项内容续行&#10;B|第二项"></textarea></label>
       <label>正确答案 <span class="field-hint inline-hint">选择题填写选项标记；多选可用逗号分隔，填空题每行一个空的答案。</span><textarea name="answers" rows="2" required placeholder="A"></textarea></label>
       <div class="explanation-fields"><label>中文解析 <span class="optional">选填</span><textarea name="explanation_zh" rows="3" placeholder="中文思路或关键知识点"></textarea></label><label>日语解析 <span class="optional">选填</span><textarea name="explanation_ja" rows="3" placeholder="日本語の解説"></textarea></label><label>英语解析 <span class="optional">选填</span><textarea name="explanation_en" rows="3" placeholder="English explanation"></textarea></label></div>
       <div class="modal-actions"><button type="button" class="button secondary close-modal">取消</button><button id="question-save-button" class="button primary" type="submit">保存题目 <span>→</span></button></div>
