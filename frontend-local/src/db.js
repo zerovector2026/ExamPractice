@@ -16,3 +16,24 @@ export async function putMany(store, values) { const db = await openDb(); return
 export async function remove(store, id) { const db = await openDb(); return new Promise((res, rej) => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).delete(id); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); }
 export async function clearAll() { const db = await openDb(); return new Promise((res, rej) => { const tx = db.transaction(STORES, 'readwrite'); STORES.forEach(s => tx.objectStore(s).clear()); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); }
 export const id = () => { if (crypto.randomUUID) return crypto.randomUUID(); const bytes=crypto.getRandomValues(new Uint8Array(16)); bytes[6]=(bytes[6]&15)|64; bytes[8]=(bytes[8]&63)|128; const hex=[...bytes].map(x=>x.toString(16).padStart(2,'0')).join(''); return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`; };
+
+export async function removeBankData(bankId) {
+  const db = await openDb();
+  const stores = ['banks', 'questions', 'attempts', 'imports', 'sessions'];
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, 'readwrite');
+    tx.objectStore('banks').delete(bankId);
+    for (const name of stores.slice(1)) {
+      const request = tx.objectStore(name).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (cursor.value.bankId === bankId) cursor.delete();
+        cursor.continue();
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
