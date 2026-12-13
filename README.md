@@ -57,6 +57,8 @@ net localgroup docker-users "$env:USERDOMAIN\$env:USERNAME" /add
 
 The new independent browser-only edition lives in [`frontend-local/`](frontend-local/README.md) and is developed on the `codex/local-first-browser` branch. It does not replace the Docker/FastAPI application above. To run it through Docker Desktop on the LAN:
 
+The published site is [https://zerovector2026.github.io/ExamPractice/](https://zerovector2026.github.io/ExamPractice/).
+
 ```sh
 docker compose -f compose.local.yaml up --build -d
 ```

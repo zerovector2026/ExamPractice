@@ -33,6 +33,10 @@ Export/restore uses versioned JSON and includes banks, questions, attempts, OCR 
 
 To move a bank from the original server edition (`master`), open that bank and choose **Export bank**. In this local edition choose **Restore backup** and select the downloaded JSON. The importer recognizes the server export format and maps its single/multiple/fill/short question kinds, bilingual/trilingual explanations, answers, and review statistics into IndexedDB. Re-importing the same server export updates the matching imported bank and questions instead of creating duplicates.
 
+## Question banks and answer checks
+
+Banks can be created, opened, and deleted from the bank list or bank detail page. Deleting a bank also removes its questions, practice attempts, imports, and sessions from this browser's IndexedDB. During practice, answer comparison ignores letter case and leading or trailing whitespace, so option labels such as `A` and `a` are treated as equivalent.
+
 ## GitHub Pages
 
-The Actions workflow builds and deploys this branch. In repository settings, set Pages source to **GitHub Actions**. No API secrets are needed in GitHub.
+The live site is [https://zerovector2026.github.io/ExamPractice/](https://zerovector2026.github.io/ExamPractice/). The Actions workflow builds and deploys this branch. In repository settings, set Pages source to **GitHub Actions**. No API secrets are needed in GitHub.
